@@ -1,6 +1,6 @@
-/* Spora - shared client core: DOM helper, storage, API, router, sheets, photos. No dependencies. */
+/* Spora - shared client core: DOM helper, storage, API, router, sheets, photos, display helpers. No dependencies. */
 
-import { t, lang, fmtDate, fmtDateShort, fmtTime, fmtNum, lk } from './i18n.js';
+import { t, lang, fmtDate, fmtDateShort, fmtTime, fmtNum } from './i18n.js';
 
 export const $ = (id) => document.getElementById(id);
 const SVGNS = 'http://www.w3.org/2000/svg';
@@ -25,8 +25,7 @@ export function h(tag, props, ...kids) {
       if (k === 'class') { if (svg) el.setAttribute('class', v); else el.className = v; } else if (k === 'text') el.textContent = v;
       else if (k.startsWith('on') && typeof v === 'function') el.addEventListener(k.slice(2).toLowerCase(), v);
       else if (k === 'dataset') Object.assign(el.dataset, v);
-      else if (k === 'style' && typeof v === 'object') Object.assign(el.style, v);
-      else if (!svg && ['value', 'checked', 'disabled', 'selected', 'hidden', 'open', 'indeterminate'].includes(k)) el[k] = v;
+      else if (!svg && ['value', 'checked', 'disabled', 'selected', 'hidden', 'open'].includes(k)) el[k] = v;
       else el.setAttribute(k, v === true ? '' : String(v));
     }
   }
@@ -37,46 +36,64 @@ export function h(tag, props, ...kids) {
   return el;
 }
 
+const P = {
+  // navigation
+  shelf: 'M4 4h16v16H4zM4 9.5h16M4 15h16M8 6.8h.01M8 12.3h.01M8 17.8h.01',
+  planner: 'M4 4h7v7H4zM13 4h7v4h-7zM13 10h7v10h-7zM4 13h7v7H4z',
+  strain: 'M8.5 10a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM17 9.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5zM12 21a4.5 4.5 0 1 0 0-9 4.5 4.5 0 0 0 0 9z',
+  inventory: 'M3 4h18v4H3zM4.5 8v12h15V8M9.5 12h5',
+  location: 'M12 21s-7-6.2-7-11.5a7 7 0 0 1 14 0C19 14.8 12 21 12 21zM12 12a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z',
+  analytics: 'M5 20V11M10 20V5M15 20v-8M20 20v-4',
+  gear: 'M12 15.2a3.2 3.2 0 1 0 0-6.4 3.2 3.2 0 0 0 0 6.4zM19.4 13.5l1.6 1.2-1.8 3.1-1.9-.6a7 7 0 0 1-1.9 1.1L15 20.4h-3.6l-.4-2a7 7 0 0 1-1.9-1.1l-1.9.6-1.8-3.1 1.6-1.2a7 7 0 0 1 0-2.2L5.4 10.2l1.8-3.1 1.9.6A7 7 0 0 1 11 6.6l.4-2H15l.4 2a7 7 0 0 1 1.9 1.1l1.9-.6 1.8 3.1-1.6 1.2a7 7 0 0 1 0 2.1z',
+  scan: 'M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3M7 12h10',
+  more: 'M5 12h.01M12 12h.01M19 12h.01',
+  // actions
+  plus: 'M12 5v14M5 12h14',
+  back: 'M15 5l-7 7 7 7',
+  next: 'M9 5l7 7-7 7',
+  camera: 'M4 8h3.2L9 5.5h6L16.8 8H20v11H4zM12 16.6a3.4 3.4 0 1 0 0-6.8 3.4 3.4 0 0 0 0 6.8z',
+  note: 'M5 4h10l4 4v12H5zM14.5 4v4.5H19M8.5 12.5h7M8.5 16h5',
+  status: 'M4 12a8 8 0 1 0 16 0 8 8 0 0 0-16 0zM8.5 12.5l2.5 2.5 5-5.5',
+  move: 'M5 9h13l-3.5-3.5M19 15H6l3.5 3.5',
+  child: 'M6 4v6a4 4 0 0 0 4 4h8M14.5 10.5 18 14l-3.5 3.5M6 4h.01',
+  harvest: 'M4 20h16M6 20l1.5-9h9L18 20M9 11V8a3 3 0 0 1 6 0v3',
+  label: 'M3 7.5 7.5 3H20a1 1 0 0 1 1 1v12.5L16.5 21H4a1 1 0 0 1-1-1zM8 9h8M8 13h5',
+  edit: 'M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4',
+  bin: 'M4 7h16M9.5 7V4.5h5V7M6.5 7l1 13h9l1-13',
+  restore: 'M9 14 4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3',
+  print: 'M7 9V3h10v6M7 17H4v-7h16v7h-3M7 14h10v7H7z',
+  search: 'M10.5 17a6.5 6.5 0 1 0 0-13 6.5 6.5 0 0 0 0 13zM15.5 15.5 20 20',
+  data: 'M4 6c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3zM4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3',
+  logout: 'M9 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h3M15 17l5-5-5-5M20 12H9',
+  torch: 'M9 2h6l-1 6h-4zM10 8h4v5l-1 9h-2l-1-9z',
+  vendor: 'M3 9l1.5-5h15L21 9M3 9h18v2a3 3 0 0 1-6 0 3 3 0 0 1-6 0 3 3 0 0 1-6 0zM5 13v7h14v-7',
+  tag: 'M3 12V4h8l10 10-8 8zM7.5 8.5h.01',
+  link: 'M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1',
+  types: 'M4 5h6v6H4zM14 5h6v6h-6zM4 15h6v4H4zM14 15h6v4h-6z',
+  check: 'M5 12.5l4.5 4.5L19 7.5',
+  // item types
+  clone: 'M4 12c0-4 3.5-7 8-7s8 3 8 7H4zM10 12v6.5a2 2 0 0 0 4 0V12',
+  plate: 'M3 10.5c0-2 4-3.5 9-3.5s9 1.5 9 3.5v3c0 2-4 3.5-9 3.5s-9-1.5-9-3.5zM3 10.5c0 2 4 3.5 9 3.5s9-1.5 9-3.5',
+  cup: 'M4 6h16M5.5 6l1.4 13.1a1 1 0 0 0 1 .9h8.2a1 1 0 0 0 1-.9L18.5 6M7 12h10',
+  flask: 'M9 3h6M10 3v6l-5 9a1.5 1.5 0 0 0 1.3 2.2h11.4A1.5 1.5 0 0 0 19 18l-5-9V3M7.4 14.5h9.2',
+  jar: 'M7.5 3h9v3h-9zM6 6h12v13a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2zM9.5 11h.01M13 13h.01M10 16h.01M14.5 17h.01M15 10.5h.01',
+  bag: 'M7 3h10l-1 3H8zM6 6h12v14a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1zM9 13h6',
+  gift: 'M4 10h16v10H4zM3 7h18v3H3zM12 7v13M12 7C10.5 4 7 4 7 6s3 1 5 1zM12 7c1.5-3 5-3 5-1s-3 1-5 1z',
+  vial: 'M9 3h6M10 3v15a2 2 0 0 0 4 0V3M10 10h4',
+  media: 'M7.5 3h9v3h-9zM6 6h12v13a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2zM6 13h12',
+  syringe: 'M18 3l3 3M16.5 4.5l3 3M19.5 6 9 16.5 7.5 15 18 4.5M7.5 15 4 18.5M11 10.5l2 2M13.5 8l2 2',
+  sporeprint: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 12h.01M8 9h.01M16 9h.01M8 15h.01M16 15h.01M12 7h.01M12 17h.01',
+  swab: 'M5 19 15 9M15 9a3 3 0 1 0 4-4 3 3 0 0 0-4 4z',
+  tub: 'M3 8h18l-2 11a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1zM2 8h20M7 4h10v4H7z',
+  block: 'M4 7l8-4 8 4v10l-8 4-8-4zM4 7l8 4 8-4M12 11v10',
+};
+const TYPE_ICON = { print: 'sporeprint' };
+
 export function icon(name, size = 22) {
-  const P = {
-    check: 'M5 12.5l4.5 4.5L19 7.5',
-    watch: 'M12 4 2.8 20h18.4L12 4zM12 10v4.5M12 17.3v.2',
-    contam: 'M6 6l12 12M18 6 6 18',
-    camera: 'M4 8h3.2L9 5.5h6L16.8 8H20v11H4zM12 16.6a3.4 3.4 0 1 0 0-6.8 3.4 3.4 0 0 0 0 6.8z',
-    pct: 'M7 17 17 7M7.5 9.5a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM16.5 18.5a2 2 0 1 0 0-4 2 2 0 0 0 0 4z',
-    today: 'M4 6h16v14H4zM4 10h16M8 3.5V7M16 3.5V7',
-    list: 'M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01',
-    scan: 'M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3M7 12h10',
-    label: 'M3 7.5 7.5 3H20a1 1 0 0 1 1 1v12.5L16.5 21H4a1 1 0 0 1-1-1zM8 9h8M8 13h5',
-    more: 'M5 12h.01M12 12h.01M19 12h.01',
-    xfer: 'M5 8h12l-3.5-3.5M19 16H7l3.5 3.5',
-    note: 'M5 4h10l4 4v12H5zM14.5 4v4.5H19M8.5 12.5h7M8.5 16h5',
-    move: 'M12 3v18M12 3 8.5 6.5M12 3l3.5 3.5M12 21l-3.5-3.5M12 21l3.5-3.5M3 12h18',
-    shake: 'M7 4.5h10v15H7zM3.5 8.5v7M20.5 8.5v7',
-    state: 'M4 12a8 8 0 1 0 16 0 8 8 0 0 0-16 0zM12 8v4l3 2',
-    bin: 'M4 7h16M9.5 7V4.5h5V7M6.5 7l1 13h9l1-13',
-    edit: 'M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4',
-    tree: 'M12 4v5M12 9H6.5v4M12 9h5.5v4M6.5 13v3M17.5 13v3M4.5 16h4v4h-4zM15.5 16h4v4h-4zM10 2h4v3h-4z',
-    plus: 'M12 5v14M5 12h14',
-    back: 'M15 5l-7 7 7 7',
-    next: 'M9 5l7 7-7 7',
-    run: 'M6 10h12v9a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1zM4.5 10h15M9 10V7a3 3 0 0 1 6 0v3M12 3V1.5',
-    clone: 'M4 12c0-4 3.5-7 8-7s8 3 8 7H4zM10 12v6.5a2 2 0 0 0 4 0V12',
-    gear: 'M12 15.2a3.2 3.2 0 1 0 0-6.4 3.2 3.2 0 0 0 0 6.4zM19.4 13.5l1.6 1.2-1.8 3.1-1.9-.6a7 7 0 0 1-1.9 1.1L15 20.4h-3.6l-.4-2a7 7 0 0 1-1.9-1.1l-1.9.6-1.8-3.1 1.6-1.2a7 7 0 0 1 0-2.2L5.4 10.2l1.8-3.1 1.9.6A7 7 0 0 1 11 6.6l.4-2H15l.4 2a7 7 0 0 1 1.9 1.1l1.9-.6 1.8 3.1-1.6 1.2a7 7 0 0 1 0 2.1z',
-    data: 'M4 6c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3zM4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3',
-    recipe: 'M7 3h10v4l-2 2v10a2 2 0 0 1-2 2h-2a2 2 0 0 1-2-2V9L7 7zM9.5 13h5',
-    logout: 'M9 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h3M15 17l5-5-5-5M20 12H9',
-    torch: 'M9 2h6l-1 6h-4zM10 8h4v5l-1 9h-2l-1-9z',
-    fridge: 'M12 3v18M4.2 7.5l15.6 9M4.2 16.5l15.6-9M9.5 4.5 12 7l2.5-2.5M9.5 19.5 12 17l2.5 2.5',
-    fruit: 'M12 21v-7M12 14c-4 0-6.5-2.5-6.5-5.5S8.5 3 12 3s6.5 2.5 6.5 5.5S16 14 12 14z',
-    undo: 'M9 14 4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3',
-    print: 'M7 9V3h10v6M7 17H4v-7h16v7h-3M7 14h10v7H7z',
-    search: 'M10.5 17a6.5 6.5 0 1 0 0-13 6.5 6.5 0 0 0 0 13zM15.5 15.5 20 20',
-    photo: 'M4 5h16v14H4zM4 16l5-5 4 4 2.5-2.5L20 17M15.5 9.5h.01',
-  };
   return h('svg:svg', { viewBox: '0 0 24 24', width: size, height: size, 'aria-hidden': 'true', class: 'ico' },
     h('svg:path', { d: P[name] || P.more, fill: 'none', stroke: 'currentColor', 'stroke-width': '2', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }));
 }
+export function typeIcon(name, size = 22) { return icon(TYPE_ICON[name] || name, size); }
 
 export function link(href, props, ...kids) {
   return h('a', { href, 'data-link': '', ...(props || {}) }, ...kids);
@@ -87,17 +104,10 @@ export function buzz(ms = 12) { try { if (navigator.vibrate) navigator.vibrate(m
 /* ---------------------------------------------------------------- app state */
 
 export const S = {
-  boot: null,          // /api/bootstrap: lookups, templates, settings, enums
+  boot: null,          // /api/bootstrap: types, strains, locations, recipes, settings
   offline: false,      // last response came from the service-worker cache
-  round: store.json('round', null),   // {codes, i} - the daily round in progress
-  lastWorkspace: store.get('workspace') || '',
 };
 
-export function saveRound() {
-  if (S.round) store.set('round', JSON.stringify(S.round)); else store.remove('round');
-}
-
-// lookups, templates, settings and next codes; reloaded after anything that changes them
 export async function loadBoot() {
   S.boot = await api('/api/bootstrap');
   return S.boot;
@@ -116,7 +126,6 @@ export function toast(msg, { action, onAction, ms = 3200, sticky = false } = {})
   clearTimeout(toastTimer);
   if (!sticky) toastTimer = setTimeout(() => { el.hidden = true; }, action ? Math.max(ms, 6000) : ms);
 }
-export function hideToast() { $('toast').hidden = true; }
 
 /* ---------------------------------------------------------------- API */
 
@@ -152,6 +161,8 @@ export async function api(path, { method = 'GET', body, raw, headers } = {}) {
   }
   return data;
 }
+export const post = (path, body = {}) => api(path, { method: 'POST', body });
+export const patch = (path, body = {}) => api(path, { method: 'PATCH', body });
 
 function setOffline(on, at) {
   S.offline = on;
@@ -159,18 +170,6 @@ function setOffline(on, at) {
   if (!el) return;
   el.hidden = !on;
   el.title = on && at ? t('offlineSince', fmtTime(new Date(Number(at)))) : '';
-}
-
-// run fn(confirm); on a 409 "confirm" show the warnings and retry with confirm = true
-export async function withConfirm(fn, describe) {
-  try {
-    return await fn(false);
-  } catch (e) {
-    if (e.code !== 'confirm') throw e;
-    const lines = (e.data.warnings || []).map(describe);
-    const ok = await confirmSheet(t('confirmTitle'), lines, t('confirmGo'));
-    return ok ? fn(true) : null;
-  }
 }
 
 export function fail(e) {
@@ -192,7 +191,6 @@ export function route(pattern, handler, { title, nav } = {}) {
 let depth = 0; // in-app pushes, so "back" never leaves the app
 window.addEventListener('popstate', () => {
   depth = Math.max(0, depth - 1);
-  // an open sheet belongs to the page being left
   document.querySelectorAll('dialog.sheet').forEach((d) => d.dispatchEvent(new Event('cancel')));
   render({ scroll: 'restore' });
 });
@@ -215,7 +213,6 @@ export async function render({ scroll = 'keep' } = {}) {
   const main = $('app');
   const p = location.pathname;
   const keyNow = p + location.search;
-  // keep: re-render in place; top: a new page; restore: back/forward
   const y = scroll === 'keep' ? window.scrollY : scroll === 'restore' ? (scrollMemo.get(keyNow) || 0) : 0;
   for (const r of routes) {
     const m = r.re.exec(p);
@@ -223,7 +220,7 @@ export async function render({ scroll = 'keep' } = {}) {
     const params = {};
     r.keys.forEach((k, i) => { params[k] = decodeURIComponent(m[i + 1]); });
     const token = ++renderToken;
-    document.querySelectorAll('.bnav a').forEach((a) => a.classList.toggle('on', a.dataset.nav === r.nav));
+    document.querySelectorAll('[data-nav]').forEach((a) => a.classList.toggle('on', a.dataset.nav.split(' ').includes(r.nav)));
     if (!main.firstChild || scroll === 'top') main.replaceChildren(h('div', { class: 'loading' }, h('div', { class: 'spinner' })));
     try {
       const node = await r.handler(params, new URLSearchParams(location.search));
@@ -236,11 +233,12 @@ export async function render({ scroll = 'keep' } = {}) {
       if (e.code === 'auth') return;
       main.replaceChildren(h('div', { class: 'card empty' },
         h('p', { class: 'err', text: e.message }),
-        h('button', { type: 'button', class: 'btn btn-ghost', text: t('retry'), onclick: () => render() })));
+        h('button', { type: 'button', class: 'btn btn-ghost', text: t('retry'), onclick: () => render() }),
+        link('/', { class: 'btn btn-ghost' }, t('navShelf'))));
     }
     return;
   }
-  main.replaceChildren(h('div', { class: 'card empty' }, h('p', { text: t('notFound') }), link('/', { class: 'btn btn-ghost' }, t('navToday'))));
+  main.replaceChildren(h('div', { class: 'card empty' }, h('p', { text: t('notFound') }), link('/', { class: 'btn btn-ghost' }, t('navShelf'))));
 }
 
 export const refresh = () => render({ scroll: 'keep' });
@@ -279,17 +277,6 @@ export function confirmSheet(title, lines, okText, { danger = false } = {}) {
       h('button', { type: 'button', class: `btn ${danger ? 'btn-danger' : 'btn-primary'} btn-lg`, text: okText || t('ok'), onclick: () => close(true) }))));
 }
 
-export function promptSheet(title, { label, value = '', placeholder = '', okText, multiline = false, required = true } = {}) {
-  return sheet(title, (close) => {
-    const inp = h(multiline ? 'textarea' : 'input', { class: 'inp', value, placeholder, rows: multiline ? 4 : undefined, maxlength: 2000 });
-    const submit = (e) => { if (e) e.preventDefault(); const v = inp.value.trim(); if (required && !v) { inp.focus(); return; } close(v); };
-    setTimeout(() => inp.focus(), 60);
-    return h('form', { class: 'stack', onsubmit: submit },
-      label ? h('label', { class: 'field' }, h('span', { text: label }), inp) : inp,
-      h('button', { type: 'submit', class: 'btn btn-primary btn-lg btn-block', text: okText || t('save') }));
-  });
-}
-
 /* ---------------------------------------------------------------- form bits */
 
 // big tappable chips for one choice out of a few; returns {el, get, set}
@@ -303,9 +290,9 @@ export function chips(options, { value = null, allowNone = false, onChange, cls 
   });
   for (const o of options) {
     el.append(h('button', {
-      type: 'button', class: 'chip', role: 'radio', dataset: { v: String(o.value) }, title: o.title || null,
+      type: 'button', class: `chip ${o.cls || ''}`, role: 'radio', dataset: { v: String(o.value) }, title: o.title || null,
       onclick: () => { cur = allowNone && cur === o.value ? null : o.value; paint(); buzz(6); if (onChange) onChange(cur); },
-    }, o.sym ? h('span', { class: 'chip-sym', text: o.sym }) : null, o.label));
+    }, o.icon || null, o.sym ? h('span', { class: 'chip-sym', text: o.sym }) : null, o.label));
   }
   paint();
   return { el, get: () => cur, set: (v) => { cur = v; paint(); } };
@@ -316,12 +303,20 @@ export function field(label, control, hint) {
 }
 
 export function input(props) { return h('input', { class: 'inp', ...props }); }
+export function textarea(props) { return h('textarea', { class: 'inp', rows: 3, maxlength: 4000, ...props }); }
 
 export function select(options, { value = '', empty = null, ...props } = {}) {
   const el = h('select', { class: 'inp', ...props });
   if (empty !== null) el.append(h('option', { value: '', text: empty }));
-  for (const o of options) el.append(h('option', { value: String(o.value), text: o.label, selected: String(o.value) === String(value) }));
+  for (const o of options) el.append(h('option', { value: String(o.value), text: o.label, selected: String(o.value) === String(value ?? '') }));
   return el;
+}
+
+// iOS-style switch with a label; returns {el, input}
+export function toggle(label, checked = false, { onChange } = {}) {
+  const inp = h('input', { type: 'checkbox', class: 'sw-input', checked: !!checked });
+  if (onChange) inp.addEventListener('change', () => onChange(inp.checked));
+  return { el: h('label', { class: 'sw' }, inp, h('span', { class: 'sw-track', 'aria-hidden': 'true' }), h('span', { class: 'sw-label', text: label })), input: inp };
 }
 
 export function numVal(el) {
@@ -329,15 +324,6 @@ export function numVal(el) {
   if (s === '') return null;
   const n = Number(s);
   return Number.isFinite(n) ? n : NaN;
-}
-
-// "now", editable: a date + time pair for events
-export function whenPicker() {
-  const now = new Date();
-  const d = input({ type: 'date', value: isoDate(now), max: isoDate(new Date(now.getTime() + 864e5)) });
-  const tm = input({ type: 'time', value: hhmm(now) });
-  const wrap = h('div', { class: 'when' }, d, tm);
-  return { el: wrap, get: () => ({ date: d.value || isoDate(new Date()), time: tm.value || null }) };
 }
 
 export function isoDate(d = new Date()) {
@@ -348,40 +334,66 @@ export function hhmm(d = new Date()) {
   const p = (n) => String(n).padStart(2, '0');
   return `${p(d.getHours())}:${p(d.getMinutes())}`;
 }
-export function nowWhen() { const d = new Date(); return { date: isoDate(d), time: hhmm(d) }; }
+
+// a date (today) + time (now) pair, editable
+export function whenPicker() {
+  const now = new Date();
+  const d = input({ type: 'date', value: isoDate(now), max: isoDate(new Date(now.getTime() + 864e5)) });
+  const tm = input({ type: 'time', value: hhmm(now) });
+  return { el: h('div', { class: 'when' }, d, tm), get: () => ({ day: d.value || isoDate(new Date()), time: tm.value || null }) };
+}
+
+// page header: optional back link, title, right-hand actions
+export function head(title, { backTo, backLabel, acts = [] } = {}) {
+  return h('div', { class: 'view-head' },
+    backTo ? h('a', { href: backTo, class: 'back-link', onclick: (e) => { e.preventDefault(); back(backTo); } }, icon('back', 18), backLabel || t('back')) : null,
+    title ? h('h1', { text: title }) : null,
+    acts.length ? h('div', { class: 'head-acts' }, ...acts) : null);
+}
+
+export function fab(href, label) {
+  return link(href, { class: 'fab', 'aria-label': label, title: label }, icon('plus', 28));
+}
+
+export function tabs(list, current) {
+  return h('div', { class: 'tabs', role: 'tablist' }, ...list.map((x) => link(x.href, {
+    class: `tab ${x.key === current ? 'on' : ''}`, role: 'tab', 'aria-selected': x.key === current ? 'true' : 'false',
+  }, x.label)));
+}
+
+export function searchBox(placeholder, value, onInput) {
+  const inp = input({ type: 'search', placeholder, value: value || '', autocomplete: 'off', class: 'inp search-inp' });
+  inp.addEventListener('input', () => onInput(inp.value));
+  return h('label', { class: 'search' }, icon('search', 20), inp);
+}
+
+export function emptyState(text, extra) {
+  return h('div', { class: 'empty-state' }, h('p', { text }), extra || null);
+}
 
 /* ---------------------------------------------------------------- domain display helpers */
 
-export function symbol(c) {
-  const s = c.state;
-  if (s === 'CONTAMINATED') return { sym: '✗', cls: 'sym-bad' };
-  if (s === 'NO_GROWTH') return { sym: '⊘', cls: 'sym-bad' };
-  if (s === 'USED_UP' || s === 'SPENT' || s === 'GIFTED') return { sym: '●', cls: 'sym-done' };
-  if (c.watch) return { sym: '⚠︎', cls: 'sym-watch' };
-  if (s === 'STORED') return { sym: '❄︎', cls: 'sym-cold' };
-  if (s === 'FRUITING' || s === 'HARVESTING') return { sym: '◆', cls: 'sym-ok' };
-  if (c.role === 'CONTROL' && !c.species_code && !c.species_id) return { sym: '□', cls: 'sym-run' };
-  if (s === 'PLANNED' || s === 'PREPARED') return { sym: '○', cls: 'sym-done' };
-  if (s === 'CLEAN' || s === 'COLONIZED') return { sym: '✓', cls: 'sym-ok' };
-  return { sym: '⏳︎', cls: 'sym-run' };
+const SYM = {
+  planned: ['○', 'sym-done'], empty: ['□', 'sym-empty'], colonizing: ['⏳︎', 'sym-run'], colonized: ['✓', 'sym-ok'],
+  fruiting: ['◆', 'sym-ok'], stored: ['❄︎', 'sym-cold'], watch: ['⚠︎', 'sym-watch'], used: ['●', 'sym-done'],
+  gifted: ['●', 'sym-done'], contaminated: ['✗', 'sym-bad'], failed: ['⊘', 'sym-bad'],
+};
+export function symEl(status) {
+  const [s, cls] = SYM[status] || ['·', 'sym-done'];
+  return h('span', { class: `sym ${cls}`, text: s, 'aria-hidden': 'true' });
 }
-
-export function symEl(c) {
-  const s = symbol(c);
-  return h('span', { class: `sym ${s.cls}`, text: s.sym, 'aria-hidden': 'true' });
+export function statusChip(status) {
+  return h('span', { class: `st st-${status}` }, symEl(status), h('span', { text: t('st_' + status) }));
 }
-
-export const stateName = (s) => t('st_' + s);
-export const typeName = (s) => t('ty_' + s);
-export const roleName = (s) => t('ro_' + s);
-
-export function byCode(list, code) { return (list || []).find((x) => x.code === code); }
-export function byId(list, id) { return (list || []).find((x) => x.id === id); }
-export function lookupLabel(listName, code) {
-  const r = byCode(S.boot && S.boot[listName], code);
-  return r ? lk(r) : code || '';
-}
-export function speciesById(id) { return byId(S.boot.species, id); }
+export const statusName = (s) => t('st_' + s);
+export const isFinished = (s) => S.boot.finished.includes(s);
+export const typeName = (row) => (row ? (lang() === 'hr' ? row.name_hr : row.name_en) : '');
+export const itemTypeName = (it) => (lang() === 'hr' ? it.type_name_hr : it.type_name_en);
+export const typeById = (id) => S.boot.types.find((x) => x.id === Number(id));
+export const strainById = (id) => S.boot.strains.find((x) => x.id === Number(id));
+export const locationById = (id) => S.boot.locations.find((x) => x.id === Number(id));
+export const tagList = (s) => String(s || '').split(',').map((x) => x.trim()).filter(Boolean);
+export const enc = encodeURIComponent;
 
 export function relDays(days) {
   if (days === null || days === undefined) return t('never');
@@ -389,12 +401,18 @@ export function relDays(days) {
   if (days === 1) return t('relYesterday');
   return t('relDays', days);
 }
-
-export function fmtWhen(dateStr, timeStr) {
-  return timeStr ? `${fmtDate(dateStr)} ${fmtTime(timeStr)}` : fmtDate(dateStr);
+export function daysSince(dateStr) {
+  if (!dateStr) return null;
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(dateStr);
+  if (!m) return null;
+  const a = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  const now = new Date();
+  const b = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  return Math.round((b - a) / 864e5);
 }
+export function fmtWhen(day, time) { return time ? `${fmtDate(day)} ${fmtTime(time)}` : fmtDate(day); }
 
-export { fmtDate, fmtDateShort, fmtTime, fmtNum, t, lang, lk };
+export { fmtDate, fmtDateShort, fmtTime, fmtNum, t, lang };
 
 /* ---------------------------------------------------------------- photos */
 
@@ -407,7 +425,6 @@ export function pickPhotos({ capture = true, multiple = false } = {}) {
     inp.addEventListener('change', () => { resolve([...inp.files]); inp.remove(); }, { once: true });
     document.body.append(inp);
     inp.click();
-    // no reliable "cancel" event everywhere; a stale input is harmless
   });
 }
 
@@ -437,16 +454,16 @@ function toJpeg(src, maxPx, quality) {
   return new Promise((resolve, reject) => cv.toBlob((b) => (b ? resolve({ blob: b, w, h: hh }) : reject(new Error('encode failed'))), 'image/jpeg', quality));
 }
 
-// resized in the browser (small upload on attic wifi, EXIF incl. GPS dropped by the re-encode)
-export async function uploadPhoto(code, file, { eventId, caption, when } = {}) {
+// resized in the browser (small upload on attic wifi; EXIF incl. GPS dropped by the re-encode)
+export async function uploadPhoto(code, file, { activityId, caption } = {}) {
   const s = S.boot.settings;
   const src = await decode(file);
   const full = await toJpeg(src, s.photoMaxPx, s.photoQuality);
   const thumb = await toJpeg(src, s.photoThumbPx, 0.8);
   if (src.close) src.close();
-  const w = when || nowWhen();
-  const qs = new URLSearchParams({ code, date: w.date, time: w.time || '', w: full.w, h: full.h });
-  if (eventId) qs.set('event', eventId);
+  const now = new Date();
+  const qs = new URLSearchParams({ code, date: isoDate(now), time: hhmm(now), w: full.w, h: full.h });
+  if (activityId) qs.set('activity', activityId);
   if (caption) qs.set('caption', caption);
   return api('/api/photos?' + qs, {
     method: 'POST',
@@ -455,13 +472,19 @@ export async function uploadPhoto(code, file, { eventId, caption, when } = {}) {
   });
 }
 
-export async function capturePhotos(code, opts = {}) {
-  const files = await pickPhotos({ capture: opts.capture !== false, multiple: !!opts.multiple });
+// the first photo makes the log entry, the rest join it
+export async function capturePhotos(code, { capture = true, multiple = false, activityId = null } = {}) {
+  const files = await pickPhotos({ capture, multiple });
   if (!files.length) return [];
   toast(t('photoSending'), { sticky: true });
   const out = [];
+  let act = activityId;
   try {
-    for (const f of files) out.push(await uploadPhoto(code, f, opts));
+    for (const f of files) {
+      const r = await uploadPhoto(code, f, { activityId: act });
+      act = r.activity_id;
+      out.push(r);
+    }
     toast(files.length > 1 ? t('photosSaved', files.length) : t('photoSaved'));
     buzz(15);
   } catch (e) { fail(e); }
@@ -480,7 +503,7 @@ export function viewPhotos(list, start = 0) {
   const show = () => {
     const p = list[i];
     img.src = photoUrl(p);
-    cap.textContent = `${i + 1} / ${list.length} · ${fmtWhen(p.taken_date, p.taken_time)}${p.caption ? ' · ' + p.caption : ''}`;
+    cap.textContent = `${i + 1} / ${list.length} · ${fmtWhen(p.day, p.time)}${p.caption ? ' · ' + p.caption : ''}`;
   };
   const step = (d) => { i = (i + d + list.length) % list.length; show(); };
   sheet('', () => {

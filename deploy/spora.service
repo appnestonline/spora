@@ -10,7 +10,7 @@ WorkingDirectory=/home/deploy/apps/spora
 Environment=PORT=3010
 Environment=HOST=127.0.0.1
 Environment=TRUST_PROXY=1
-# "today", label dates and the daily round follow the lab's clock, not the VPS's UTC
+# "today", label dates and analytics periods follow the lab's clock, not the VPS's UTC
 Environment=TZ=Europe/Zagreb
 # optional overrides (the leading "-" = don't fail if the file is missing)
 EnvironmentFile=-/home/deploy/apps/spora/spora.env

@@ -7,7 +7,7 @@
  *   - one password (scrypt, set with `node admin.js passwd`), session cookie
  *     (HttpOnly, Secure, SameSite=Strict), stored server-side as a SHA-256
  *   - JSON API under /api, the app shell for every other page path (QR links
- *     /c/<code> open the container page)
+ *     /c/<code> open the item page, /l/<id> a location)
  *
  * Unlike the public appnest tools Spora keeps years of history and has a
  * login - it is a private lab notebook, not an episodic tracker. See README.
@@ -208,8 +208,10 @@ const STATIC = {
   '/js/qr.js': 'js/qr.js',
   '/js/ui.js': 'js/ui.js',
   '/js/labels.js': 'js/labels.js',
-  '/js/views.js': 'js/views.js',
-  '/js/forms.js': 'js/forms.js',
+  '/js/shelf.js': 'js/shelf.js',
+  '/js/item.js': 'js/item.js',
+  '/js/catalog.js': 'js/catalog.js',
+  '/js/inventory.js': 'js/inventory.js',
   '/js/settings.js': 'js/settings.js',
   '/sw.js': 'sw.js',
   '/favicon.svg': 'favicon.svg',
@@ -253,7 +255,7 @@ function apiPhotoUpload(req, res, url) {
       const p = url.searchParams;
       const d = D.isDate(p.get('date')) ? p.get('date') : D.localDate();
       const tm = /^([01]\d|2[0-3]):[0-5]\d$/.test(p.get('time') || '') ? p.get('time') : null;
-      D.mustRow(db, p.get('code'));
+      D.mustItem(db, p.get('code'));
       const uid = randomId(12);
       const rel = path.posix.join('photos', d.slice(0, 4), d.slice(5, 7));
       const dir = path.join(CFG.dataDir, rel);
@@ -266,11 +268,18 @@ function apiPhotoUpload(req, res, url) {
       write(`${uid}.jpg`, full);
       write(`${uid}_t.jpg`, thumb);
       const num = (k) => { const n = Number(p.get(k)); return Number.isInteger(n) && n > 0 && n < 20000 ? n : null; };
-      const out = D.addPhoto(db, {
-        containerCode: p.get('code'), eventId: p.get('event') || null, uid,
-        filePath: `${rel}/${uid}.jpg`, thumbPath: `${rel}/${uid}_t.jpg`,
-        width: num('w'), height: num('h'), bytes: full.length, date: d, time: tm, caption: cleanStr(p.get('caption'), 300) || null,
-      });
+      let out;
+      try {
+        out = D.addPhoto(db, {
+          code: p.get('code'), activityId: p.get('activity') || null, uid,
+          filePath: `${rel}/${uid}.jpg`, thumbPath: `${rel}/${uid}_t.jpg`,
+          width: num('w'), height: num('h'), bytes: full.length, day: d, time: tm, caption: cleanStr(p.get('caption'), 300) || null,
+        });
+      } catch (err) {
+        // the files were written a moment ago and no row points at them: don't leave orphans in the backups
+        for (const f of [`${uid}.jpg`, `${uid}_t.jpg`]) { try { fs.unlinkSync(path.join(dir, f)); } catch {} }
+        throw err;
+      }
       sendJson(res, 200, out);
     } catch (err) { sendError(res, err); }
   });
@@ -370,38 +379,41 @@ const J = (fn) => (ctx) => readJson(ctx.req, ctx.res, (body) => sendJson(ctx.res
 const G = (fn) => (ctx) => sendJson(ctx.res, 200, fn(ctx));
 const P = (ctx, i) => decodeURIComponent(ctx.m[i]);
 
+const LISTS = 'item_type|strain|location|vendor|supply|recipe';
+
 route('GET', /^\/api\/bootstrap$/, G(() => D.bootstrap(db)));
-route('GET', /^\/api\/today$/, G(() => D.todayView(db)));
-route('GET', /^\/api\/containers$/, G((c) => ({ containers: D.listContainers(db, c.url.searchParams.get('scope') || 'alive') })));
-route('POST', /^\/api\/containers$/, J((c, b) => D.createContainers(db, b)));
-route('GET', /^\/api\/containers\/([^/]+)$/, G((c) => D.containerDetail(db, P(c, 1))));
-route('PATCH', /^\/api\/containers\/([^/]+)$/, J((c, b) => D.editContainer(db, P(c, 1), b)));
-route('POST', /^\/api\/containers\/([^/]+)\/void$/, J((c, b) => D.voidContainer(db, P(c, 1), b)));
-route('GET', /^\/api\/containers\/([^/]+)\/related$/, G((c) => D.relatedContainers(db, P(c, 1))));
-route('GET', /^\/api\/lineage\/([^/]+)$/, G((c) => D.lineage(db, P(c, 1))));
-route('POST', /^\/api\/quick$/, J((c, b) => D.quickLog(db, b)));
-route('POST', /^\/api\/events$/, J((c, b) => D.addEvent(db, b)));
-route('PATCH', /^\/api\/events\/(\d+)$/, J((c, b) => D.editEvent(db, c.m[1], b)));
-route('POST', /^\/api\/events\/(\d+)\/void$/, J((c, b) => D.voidEvent(db, c.m[1], b)));
-route('POST', /^\/api\/transfer$/, J((c, b) => D.transfer(db, b)));
-route('POST', /^\/api\/clone$/, J((c, b) => D.clone(db, b)));
-route('POST', /^\/api\/contaminate$/, J((c, b) => D.contaminate(db, b)));
-route('GET', /^\/api\/runs$/, G(() => ({ runs: D.listRuns(db) })));
-route('POST', /^\/api\/runs$/, J((c, b) => D.createRun(db, b)));
-route('GET', /^\/api\/runs\/([^/]+)$/, G((c) => D.getRun(db, P(c, 1))));
-route('PATCH', /^\/api\/runs\/([^/]+)$/, J((c, b) => D.editRun(db, P(c, 1), b)));
-route('POST', /^\/api\/runs\/([^/]+)\/complete$/, J((c, b) => D.completeRun(db, P(c, 1), b)));
-route('POST', /^\/api\/runs\/([^/]+)\/verdict$/, J((c, b) => D.runVerdict(db, P(c, 1), b)));
-route('POST', /^\/api\/tasks\/(\d+)$/, J((c, b) => D.updateTask(db, c.m[1], b)));
-route('GET', /^\/api\/labels\/queue$/, G(() => ({ queue: D.labelQueue(db) })));
-route('POST', /^\/api\/labels\/render$/, J((c, b) => ({ labels: D.renderLabels(db, b.codes) })));
-route('POST', /^\/api\/labels\/printed$/, J((c, b) => D.recordPrints(db, b)));
-route('PUT', /^\/api\/templates\/([A-Z]+)$/, J((c, b) => D.putTemplate(db, c.m[1], b)));
+// the shelf
+route('GET', /^\/api\/items$/, G((c) => ({ items: D.listItems(db, c.url.searchParams.get('scope') || 'active') })));
+route('POST', /^\/api\/items$/, J((c, b) => D.createItems(db, b)));
+route('GET', /^\/api\/items\/([^/]+)$/, G((c) => D.itemDetail(db, P(c, 1))));
+route('PATCH', /^\/api\/items\/([^/]+)$/, J((c, b) => D.editItem(db, P(c, 1), b)));
+route('POST', /^\/api\/items\/([^/]+)\/status$/, J((c, b) => D.changeStatus(db, P(c, 1), b)));
+route('POST', /^\/api\/items\/([^/]+)\/move$/, J((c, b) => D.moveItem(db, P(c, 1), b)));
+route('POST', /^\/api\/items\/([^/]+)\/note$/, J((c, b) => D.addNote(db, P(c, 1), b)));
+route('POST', /^\/api\/items\/([^/]+)\/harvest$/, J((c, b) => D.addHarvest(db, P(c, 1), b)));
+route('POST', /^\/api\/items\/([^/]+)\/trash$/, J((c) => D.trashItem(db, P(c, 1))));
+route('POST', /^\/api\/items\/([^/]+)\/restore$/, J((c) => D.trashItem(db, P(c, 1), true)));
+route('POST', /^\/api\/labels\/printed$/, J((c, b) => D.markLabelled(db, b.codes)));
+// reference lists: one shape for all of them
+route('POST', new RegExp(`^/api/(${LISTS})$`), J((c, b) => D.createEntity(db, c.m[1], b)));
+route('GET', new RegExp(`^/api/(${LISTS})/(\\d+)$`), G((c) => D.getEntity(db, c.m[1], c.m[2])));
+route('PATCH', new RegExp(`^/api/(${LISTS})/(\\d+)$`), J((c, b) => D.updateEntity(db, c.m[1], c.m[2], b)));
+route('POST', new RegExp(`^/api/(${LISTS})/(\\d+)/trash$`), J((c) => D.trashEntity(db, c.m[1], c.m[2])));
+route('POST', new RegExp(`^/api/(${LISTS})/(\\d+)/restore$`), J((c) => D.trashEntity(db, c.m[1], c.m[2], true)));
+route('GET', /^\/api\/locations\/(\d+)$/, G((c) => D.locationDetail(db, c.m[1])));
+// inventory
+route('GET', /^\/api\/supplies$/, G(() => ({ supplies: D.listSupplies(db) })));
+route('GET', /^\/api\/supplies\/(\d+)$/, G((c) => D.supplyDetail(db, c.m[1])));
+route('POST', /^\/api\/supplies\/(\d+)\/adjust$/, J((c, b) => D.adjustSupply(db, c.m[1], b)));
+route('GET', /^\/api\/recipes$/, G(() => ({ recipes: D.listRecipes(db) })));
+route('GET', /^\/api\/vendors$/, G(() => ({ vendors: D.listVendors(db) })));
+route('GET', /^\/api\/harvests$/, G(() => ({ harvests: D.listHarvests(db) })));
+// the rest
+route('GET', /^\/api\/analytics$/, G((c) => D.analytics(db, Object.fromEntries(c.url.searchParams))));
+route('GET', /^\/api\/trash$/, G(() => D.trashList(db)));
 route('PUT', /^\/api\/settings$/, J((c, b) => ({ settings: D.putSettings(db, b) })));
-route('POST', /^\/api\/lookups\/([a-z_]+)$/, J((c, b) => D.createLookup(db, c.m[1], b)));
-route('PATCH', /^\/api\/lookups\/([a-z_]+)\/([^/]+)$/, J((c, b) => D.updateLookup(db, c.m[1], P(c, 2), b)));
 route('POST', /^\/api\/photos$/, (c) => apiPhotoUpload(c.req, c.res, c.url));
-route('POST', /^\/api\/photos\/([A-Za-z0-9_-]{16})\/void$/, J((c) => D.voidPhoto(db, c.m[1])));
+route('POST', /^\/api\/photos\/([A-Za-z0-9_-]{16})\/hide$/, J((c) => D.hidePhoto(db, c.m[1])));
 route('GET', /^\/api\/export\/json$/, (c) => apiExportJson(c.res));
 route('GET', /^\/api\/export\/csv$/, (c) => apiExportCsv(c.res).catch((err) => { logErr('CSV export failed:', err); c.res.destroy(); }));
 route('GET', /^\/api\/backup$/, (c) => apiBackup(c.res).catch((err) => {

@@ -9,10 +9,11 @@
  *         every static file the server or the service worker names exists.
  * Part 2: QR encoder against known vectors and an independent decoder written from the
  *         spec tables (own GF(256), own zig-zag reader, RS syndromes, payload parse).
- * Part 3: migrations + seed into a throwaway DATA_DIR.
- * Part 4: end-to-end - a real server on a free port: auth and CSRF, the seven Phase 1
- *         acceptance criteria through the API, photos, export, backup, restore into a
- *         fresh instance, and the triggers that refuse deletes.
+ * Part 3: migrations + seed into a throwaway DATA_DIR; a v1 data folder is refused.
+ * Part 4: end-to-end - a real server on a free port: auth and CSRF, the shelf (create, child,
+ *         codes, status, move with arrival status, harvest, notes, edits), recipes subtracting
+ *         supplies, photos, labels, trash and restore, analytics, settings, export, backup,
+ *         restore into a fresh instance, and the triggers that refuse deletes.
  * Never touches ./data.
  */
 'use strict';
@@ -40,6 +41,7 @@ const read = (...p) => fs.readFileSync(path.join(ROOT, ...p), 'utf8');
 const pad = (n) => String(n).padStart(2, '0');
 const isoLocal = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 const dayOffset = (n) => { const d = new Date(); d.setDate(d.getDate() + n); return isoLocal(d); };
+const addDaysIso = (s, n) => { const [y, m, d] = s.split('-').map(Number); return isoLocal(new Date(y, m - 1, d + n)); };
 
 async function main() {
   /* ======================================================== Part 1: static */
@@ -107,14 +109,24 @@ async function main() {
     assert.deepStrictEqual(missing, [], `missing: ${missing.join(', ')}`);
   });
   await check('i18n: keys built from client-side lists exist', () => {
-    const grab = (src, re) => { const m = src.match(re); assert.ok(m, `pattern ${re} not found`); return m[1]; };
-    const lists = [...grab(src['settings.js'], /const LISTS = \[([\s\S]*?)\];/).matchAll(/\['([a-z_]+)'/g)].map((m) => 'ls_' + m[1]);
-    const sheet = [...grab(src['settings.js'], /const SHEET_FIELDS = \[([^\]]*)\]/).matchAll(/'([A-Za-z0-9]+)'/g)].map((m) => 'sh_' + m[1]);
-    const rules = [...grab(src['settings.js'], /const RULES = \[([\s\S]*?)\n\];/).matchAll(/'([A-Za-z0-9]+)'/g)].map((m) => m[1]).map((k) => (k.startsWith('set') ? k : 'set_' + k));
-    const dates = [...grab(src['forms.js'], /const dates = \[([^\]]*)\]/).matchAll(/'([a-z_]+)'/g)].map((m) => 'd_' + m[1]);
-    const other = ['flt_species', 'flt_type', 'flt_state', 'flt_location', 'flt_role', 'quickSaved_ok', 'quickSaved_watch', 'quickSaved_coverage',
-      'lr_SOURCE', 'lr_TARGET', 'src_APP', 'src_QUICK', 'src_SEED', 'src_IMPORT', 'src_RULE'];
-    const missing = [...lists, ...sheet, ...rules, ...dates, ...other].filter((k) => !hasKey(k));
+    const grab = (s, re) => { const m = s.match(re); assert.ok(m, `pattern ${re} not found`); return m[1]; };
+    const words = (s) => [...s.matchAll(/'([A-Za-z0-9_]+)'/g)].map((m) => m[1]);
+    const D = require('./domain');
+    const keys = [
+      ...words(grab(src['settings.js'], /const SHEET_FIELDS = \[([^\]]*)\]/)).map((k) => 'sh_' + k), 'sh_outline',
+      ...words(grab(src['shelf.js'], /const SORTS = \[([^\]]*)\]/)).map((k) => 'sort_' + k),
+      ...words(grab(src['catalog.js'], /const PERIODS = \[([^\]]*)\]/)).map((k) => 'period_' + k),
+      ...D.ITEM_EDIT.map((k) => 'fld_' + k), ...['start', 'adjust', 'recipe'].map((k) => 'mv_' + k),
+      ...D.STATUSES.map((k) => 'st_' + k), ...D.CONTAM.map((k) => 'cc_' + k), ...D.UNITS.map((k) => 'unit_' + k),
+      ...['created', 'move', 'harvest', 'child', 'edit', 'photo', 'trash', 'restore'].map((k) => 'log_' + k), 'freshCap', 'dryCap',
+    ];
+    const missing = keys.filter((k) => !hasKey(k));
+    assert.deepStrictEqual(missing, [], `missing: ${missing.join(', ')}`);
+  });
+  await check('every item type icon and every nav icon has a path in ui.js', () => {
+    const D = require('./domain');
+    const navIcons = [...indexHtml.matchAll(/data-ico="([a-z]+)"/g)].map((m) => m[1]);
+    const missing = [...D.ICONS, ...navIcons].filter((n) => !new RegExp(`\\n  ${n}: '`).test(src['ui.js']) && n !== 'print');
     assert.deepStrictEqual(missing, [], `missing: ${missing.join(', ')}`);
   });
 
@@ -185,24 +197,27 @@ async function main() {
   const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'spora-test-'));
   const DATA = path.join(TMP, 'data');
   const DATA2 = path.join(TMP, 'restored');
+  const DATA_V1 = path.join(TMP, 'v1');
   const BACKUPS = path.join(TMP, 'backups');
   const admin = (args, { dataDir = DATA, input } = {}) => spawnSync(process.execPath, [path.join(ROOT, 'admin.js'), ...args],
     { cwd: ROOT, encoding: 'utf8', input, env: { ...process.env, DATA_DIR: dataDir } });
   const servers = [];
 
   try {
-    await check('admin.js seed loads the 17.12.2026 state into an empty database', () => {
+    await check('admin.js seed loads the handoff state into an empty database, once', () => {
       const r = admin(['seed']);
       assert.strictEqual(r.status, 0, r.stderr || r.stdout);
+      assert.match(r.stdout, /21 items \(11 on the shelf\)/);
       const again = admin(['seed']);
       assert.notStrictEqual(again.status, 0, 'seed ran twice');
     });
-    await check('admin.js status: 21 containers (11 alive), 4 runs, no state drift', () => {
+    await check('admin.js status: items, strains, supplies, recipes', () => {
       const r = admin(['status']);
       assert.strictEqual(r.status, 0, r.stderr);
-      assert.match(r.stdout, /containers\s+21 \(11 alive\)/);
-      assert.match(r.stdout, /runs\s+4/);
-      assert.match(r.stdout, /state drift\s+none/);
+      assert.match(r.stdout, /items\s+21 \(11 on the shelf\)/);
+      assert.match(r.stdout, /strains\s+3/);
+      assert.match(r.stdout, /supplies\s+21/);
+      assert.match(r.stdout, /recipes\s+5/);
     });
     await check('every migration is applied once with the checksum of its file', () => {
       const { DatabaseSync } = require('node:sqlite');
@@ -216,6 +231,16 @@ async function main() {
         assert.strictEqual(r.checksum, sum, r.name);
       }
     });
+    await check('a v1 data folder is refused with a clear message (never migrated in place)', () => {
+      fs.mkdirSync(DATA_V1, { recursive: true });
+      const { DatabaseSync } = require('node:sqlite');
+      const db = new DatabaseSync(path.join(DATA_V1, 'spora.db'));
+      db.exec('CREATE TABLE container (id INTEGER PRIMARY KEY, code TEXT)');
+      db.close();
+      const r = admin(['status'], { dataDir: DATA_V1 });
+      assert.notStrictEqual(r.status, 0);
+      assert.match(r.stderr + r.stdout, /Spora v1 data/);
+    });
     await check('admin.js passwd --ask sets the password from stdin', () => {
       const r = admin(['passwd', '--ask'], { input: PASSWORD + '\n' });
       assert.strictEqual(r.status, 0, r.stderr || r.stdout);
@@ -228,8 +253,8 @@ async function main() {
 
     await check('health answers without a login, everything else wants one', async () => {
       assert.strictEqual((await C.raw('GET', '/api/health')).status, 200);
-      const r = await C.raw('GET', '/api/today');
-      assert.strictEqual(r.status, 401);
+      assert.strictEqual((await C.raw('GET', '/api/bootstrap')).status, 401);
+      assert.strictEqual((await C.raw('GET', '/api/items')).status, 401);
       assert.strictEqual((await C.raw('GET', '/photos/AAAAAAAAAAAAAAAA.jpg')).status, 401);
     });
     await check('wrong password is refused, the right one gets a strict cookie', async () => {
@@ -245,239 +270,275 @@ async function main() {
       assert.strictEqual((await C.raw('GET', '/api/me')).status, 200);
     });
     await check('cross-site writes are refused (Origin and Sec-Fetch-Site)', async () => {
-      const a = await C.raw('POST', '/api/quick', { body: { code: 'C3', kind: 'ok' }, headers: { origin: 'https://evil.example' } });
+      const a = await C.raw('POST', '/api/items/C3/note', { body: { text: 'x' }, headers: { origin: 'https://evil.example' } });
       assert.strictEqual(a.status, 403);
-      const b = await C.raw('POST', '/api/quick', { body: { code: 'C3', kind: 'ok' }, headers: { 'sec-fetch-site': 'cross-site' } });
+      const b = await C.raw('POST', '/api/items/C3/note', { body: { text: 'x' }, headers: { 'sec-fetch-site': 'cross-site' } });
       assert.strictEqual(b.status, 403);
     });
-    await check('security headers and the app shell for QR links', async () => {
-      const r = await C.raw('GET', '/c/G1');
-      assert.strictEqual(r.status, 200);
-      assert.match(r.headers.get('content-type'), /text\/html/);
-      const csp = r.headers.get('content-security-policy');
-      assert.match(csp, /default-src 'self'/);
-      assert.ok(!/unsafe-inline|unsafe-eval/.test(csp), csp);
-      assert.match(csp, /frame-ancestors 'none'/);
-      assert.strictEqual(r.headers.get('x-frame-options'), 'DENY');
-      assert.strictEqual(r.headers.get('x-content-type-options'), 'nosniff');
-      assert.match(await r.text(), /<script type="module" src="\/js\/app\.js"><\/script>/);
-      const js = await C.raw('GET', '/js/app.js');
+    await check('security headers and the app shell for QR links (/c/ and /l/)', async () => {
+      for (const p of ['/c/G1', '/l/2', '/planner', '/inventory/recipes']) {
+        const r = await C.raw('GET', p);
+        assert.strictEqual(r.status, 200, p);
+        assert.match(r.headers.get('content-type'), /text\/html/);
+        const csp = r.headers.get('content-security-policy');
+        assert.match(csp, /default-src 'self'/);
+        assert.ok(!/unsafe-inline|unsafe-eval/.test(csp), csp);
+        assert.match(csp, /frame-ancestors 'none'/);
+        assert.strictEqual(r.headers.get('x-frame-options'), 'DENY');
+        assert.strictEqual(r.headers.get('x-content-type-options'), 'nosniff');
+        assert.match(await r.text(), /<script type="module" src="\/js\/app\.js"><\/script>/);
+      }
+      const js = await C.raw('GET', '/js/shelf.js');
       assert.strictEqual(js.status, 200);
       assert.match(js.headers.get('content-type'), /javascript/);
-      assert.strictEqual((await C.raw('GET', '/js/nope.js')).status, 404);
+      assert.strictEqual((await C.raw('GET', '/js/views.js')).status, 404);
       assert.strictEqual((await C.raw('GET', '/server.js')).status, 404);
       assert.strictEqual((await C.raw('GET', '/%2e%2e/server.js')).status, 404);
       assert.strictEqual((await C.raw('GET', '/api/nope')).status, 404);
     });
 
     let B;
-    await check('bootstrap: lookups, settings, enums; dynamic i18n keys all exist', async () => {
+    await check('bootstrap: types with next codes, strains, locations, enums; dynamic i18n keys exist', async () => {
       B = await C.get('/api/bootstrap');
-      assert.ok(B.species.length >= 3 && B.locations.length >= 7 && B.templates);
-      const E = B.enums;
-      const want = [
-        ...E.STATES.map((x) => 'st_' + x), ...E.TYPES.map((x) => 'ty_' + x), ...E.ROLES.map((x) => 'ro_' + x),
-        ...E.RETIRE_REASONS.map((x) => 'rr_' + x), ...E.LOADS.map((x) => 'ld_' + x), ...E.ORIGINS.map((x) => 'or_' + x),
-        ...E.RUN_RESULTS.map((x) => 'rs_' + x), ...E.TEMPLATE_KINDS.map((x) => 'tk_' + x), ...E.STAGES.map((x) => 'sg_' + x),
-        ...['AGAR_COLONIZED', 'LC_READY', 'GRAIN_COLONIZED', 'SUBSTRATE_COLONIZED'].map((x) => 'predicted_' + x),
-        ...B.specs.species.fields.substrate_mode.list.map((x) => 'sm_' + x),
-        ...[...new Set(Object.values(B.specs).flatMap((s) => Object.keys(s.fields)))].map((x) => 'lf_' + x),
-      ];
+      assert.strictEqual(B.version, require('./domain').VERSION);
+      assert.deepStrictEqual(B.types.map((x) => x.prefix), ['C', 'A', 'U', 'L', 'G', 'S', 'J', 'W', 'M']);
+      const next = Object.fromEntries(B.types.map((x) => [x.prefix, x.next_code]));
+      assert.deepStrictEqual(next, { C: 'C4', A: 'A1', U: 'U13', L: 'L2', G: 'G4', S: 'S1', J: 'J1', W: 'W1', M: 'M3' });
+      assert.deepStrictEqual(B.strains.map((s) => s.abbr).sort(), ['HE', 'PE', 'PO']);
+      assert.ok(B.locations.some((l) => l.code === 'FR' && l.arrival_status === 'stored'), 'fridge stores on arrival');
+      for (const tag of ['R01', 'R02', 'R03', 'R04', 'master', 'test']) assert.ok(B.tags.includes(tag), `tag ${tag}`);
+      const want = [...B.statuses.map((x) => 'st_' + x), ...B.contam.map((x) => 'cc_' + x), ...B.units.map((x) => 'unit_' + x)];
       const missing = want.filter((k) => !hasKey(k));
       assert.deepStrictEqual(missing, [], `missing: ${missing.join(', ')}`);
+      for (const ic of B.icons) assert.ok(src['ui.js'].includes(`  ${ic}: '`) || src['ui.js'].includes(`${ic}: 'sporeprint'`), `icon ${ic} has no path in ui.js`);
     });
-    await check('seed runs: 121 °C equivalents R01 11.9 · R02 35.8 · R03 23.9 · R04 23.9', async () => {
-      const eq = {};
-      for (const code of ['R01', 'R02', 'R03', 'R04']) eq[code] = (await C.get(`/api/runs/${code}`)).run.equivalent_minutes_121c;
-      assert.deepStrictEqual(eq, { R01: 11.9, R02: 35.8, R03: 23.9, R04: 23.9 });
+    await check('seeded shelf: 11 active items; C1 stored in the fridge; G3 is P2 from C2', async () => {
+      const act = (await C.get('/api/items?scope=active')).items;
+      assert.strictEqual(act.length, 11);
+      const all = (await C.get('/api/items?scope=all')).items;
+      assert.strictEqual(all.length, 21);
+      const c1 = all.find((x) => x.code === 'C1');
+      assert.strictEqual(c1.status, 'stored');
+      assert.strictEqual(c1.location_name, 'Hladnjak');
+      const g3 = all.find((x) => x.code === 'G3');
+      assert.deepStrictEqual([g3.parent_code, g3.generation, g3.strain_abbr, g3.type_prefix], ['C2', 2, 'PO', 'G']);
+      const contaminated = all.filter((x) => x.status === 'contaminated').map((x) => x.code).sort();
+      assert.deepStrictEqual(contaminated, ['L1', 'U1', 'U2', 'U3', 'U5', 'U6', 'U7', 'U8', 'U9']);
+      const d = await C.get('/api/items/C1');
+      assert.deepStrictEqual(d.activity.map((a) => a.kind).reverse().slice(0, 3), ['created', 'status', 'move']);
     });
 
     const today = dayOffset(0);
+    let created;
+    await check('create: two substrates from G3 take strain, P3 and the next codes; the parent logs a child', async () => {
+      const sType = B.types.find((x) => x.prefix === 'S');
+      created = await C.post('/api/items', { type_id: sType.id, parent: 'g3', count: 2, started_on: today, tags: 'R05, ST', description: 'probni supstrat' });
+      assert.deepStrictEqual(created.codes, ['S1', 'S2']);
+      const s1 = (await C.get('/api/items/S1')).item;
+      assert.deepStrictEqual([s1.parent_code, s1.generation, s1.strain_abbr, s1.status, s1.location_name, s1.tags],
+        ['G3', 3, 'PO', 'colonizing', 'Inkubacija', 'R05, ST']);
+      const g3 = await C.get('/api/items/G3');
+      assert.ok(g3.children.some((c) => c.code === 'S1') && g3.children.some((c) => c.code === 'S2'));
+      assert.ok(g3.activity.some((a) => a.kind === 'child' && a.related_code === 'S2'));
+      assert.strictEqual((await C.get('/api/bootstrap')).types.find((x) => x.prefix === 'S').next_code, 'S3');
+    });
+    await check('create: a chosen code is used once and never reused; finished statuses are refused', async () => {
+      const cType = B.types.find((x) => x.prefix === 'C');
+      const r = await C.post('/api/items', { type_id: cType.id, strain_id: B.strains.find((s) => s.abbr === 'HE').id, code: 'c9', started_on: today });
+      assert.deepStrictEqual(r.codes, ['C9']);
+      const dup = await C.raw('POST', '/api/items', { body: { type_id: cType.id, code: 'C9' } });
+      assert.strictEqual(dup.status, 400);
+      const fin = await C.raw('POST', '/api/items', { body: { type_id: cType.id, status: 'used' } });
+      assert.strictEqual(fin.status, 400);
+      assert.strictEqual((await C.get('/api/bootstrap')).types.find((x) => x.prefix === 'C').next_code, 'C10');
+    });
+    await check('recipes subtract tracked supplies ×N and log every stock move; untracked ones are left alone', async () => {
+      const jar = await C.post('/api/supply', { name: 'Test staklenka', unit: 'kom', quantity: 10, low_level: 4, low_warn: true });
+      const rye = await C.post('/api/supply', { name: 'Test raž', unit: 'g', unlimited: true });
+      const rec = await C.post('/api/recipe', { name: 'Test zrno', type_id: B.types.find((x) => x.prefix === 'G').id, yields: '1 staklenka',
+        ingredients: [{ supply_id: jar.id, amount: 1, unit: 'kom' }, { supply_id: rye.id, amount: 150, unit: 'g' }, { name: 'voda', amount: 200, unit: 'ml' }] });
+      const r = await C.post('/api/items', { type_id: B.types.find((x) => x.prefix === 'M').id, count: 3, recipe_id: rec.id, recipe_times: 3, started_on: today });
+      assert.deepStrictEqual(r.codes, ['M3', 'M4', 'M5']);
+      const d = await C.get(`/api/supplies/${jar.id}`);
+      assert.strictEqual(d.supply.quantity, 7);
+      assert.deepStrictEqual(d.moves.map((m) => [m.reason, m.delta, m.quantity_after]), [['recipe', -3, 7], ['start', 10, 10]]);
+      assert.strictEqual(d.moves[0].item_code, 'M3');
+      const low = (await C.get('/api/supplies')).supplies.find((s) => s.id === jar.id);
+      assert.strictEqual(low.is_low, 0);
+      await C.post(`/api/supplies/${jar.id}/adjust`, { delta: -4, note: 'razbijene' });
+      assert.strictEqual((await C.get('/api/supplies')).supplies.find((s) => s.id === jar.id).is_low, 1);
+      await C.post(`/api/supplies/${jar.id}/adjust`, { set: 12 });
+      assert.strictEqual((await C.get(`/api/supplies/${jar.id}`)).supply.quantity, 12);
+      assert.strictEqual((await C.get(`/api/supplies/${rye.id}`)).moves.length, 0, 'untracked supply changed');
+      const m3 = (await C.get('/api/items/M3')).item;
+      assert.deepStrictEqual([m3.status, m3.generation, m3.strain_id], ['empty', null, null]);
+    });
+    await check('status: colonized date is kept, contamination code only with contaminated', async () => {
+      await C.post('/api/items/S1/status', { status: 'colonized', day: today, time: '09:15' });
+      let s1 = (await C.get('/api/items/S1')).item;
+      assert.strictEqual(s1.colonized_on, today);
+      await C.post('/api/items/S1/status', { status: 'fruiting', day: today });
+      await C.post('/api/items/S2/status', { status: 'contaminated', contam: 'TRI', note: 'zelene mrlje', day: today });
+      const s2 = await C.get('/api/items/S2');
+      assert.deepStrictEqual([s2.item.status, s2.item.contam, s2.item.finished_on], ['contaminated', 'TRI', today]);
+      assert.strictEqual(s2.activity[0].text, 'zelene mrlje');
+      const same = await C.raw('POST', '/api/items/S1/status', { body: { status: 'fruiting' } });
+      assert.strictEqual(same.status, 400, 'same status without a note');
+      s1 = (await C.get('/api/items/S1')).item;
+      assert.strictEqual(s1.colonized_on, today);
+      const badCc = await C.raw('POST', '/api/items/S1/status', { body: { status: 'contaminated', contam: 'XYZ' } });
+      assert.strictEqual(badCc.status, 400);
+    });
+    await check('move: the fridge stores on arrival; a finished item keeps its status', async () => {
+      const fr = B.locations.find((l) => l.code === 'FR');
+      const r = await C.post('/api/items/C3/move', { location_id: fr.id, day: today });
+      assert.strictEqual(r.status, 'stored');
+      const c3 = await C.get('/api/items/C3');
+      assert.deepStrictEqual([c3.item.status, c3.item.location_name], ['stored', 'Hladnjak']);
+      assert.deepStrictEqual(c3.activity.slice(0, 2).map((a) => a.kind).sort(), ['move', 'status']);
+      const r2 = await C.post('/api/items/S2/move', { location_id: fr.id, day: today });
+      assert.strictEqual(r2.status, 'contaminated');
+      const loc = await C.get(`/api/locations/${fr.id}`);
+      assert.ok(loc.items.some((x) => x.code === 'C3') && !loc.items.some((x) => x.code === 'S2'));
+    });
+    await check('harvest: flushes count up, weights are required, the harvest list sums them', async () => {
+      await C.post('/api/items/S1/harvest', { weight_g: 412.5, day: today });
+      await C.post('/api/items/S1/harvest', { weight_g: 230, dry_g: 21.4, day: today });
+      const none = await C.raw('POST', '/api/items/S1/harvest', { body: { note: 'ništa' } });
+      assert.strictEqual(none.status, 400);
+      const d = await C.get('/api/items/S1');
+      assert.strictEqual(d.next_flush, 3);
+      const h = (await C.get('/api/harvests')).harvests.filter((x) => x.code === 'S1');
+      assert.deepStrictEqual(h.map((x) => x.flush).sort(), [1, 2]);
+      assert.strictEqual(h.reduce((a, x) => a + x.weight_g, 0), 642.5);
+    });
+    await check('note and edit: edits are logged by field; the code cannot change; no parent loops', async () => {
+      await C.post('/api/items/S1/note', { text: 'Prvi primordiji.', day: today, time: '18:00' });
+      const e = await C.json('PATCH', '/api/items/S1', { description: 'novi opis', tags: 'R05', generation: 3 });
+      assert.deepStrictEqual(e.changed.sort(), ['description', 'tags']);
+      const d = await C.get('/api/items/S1');
+      assert.ok(d.activity.some((a) => a.kind === 'edit' && a.text === 'description,tags'));
+      assert.ok(d.activity.some((a) => a.kind === 'note' && a.text === 'Prvi primordiji.' && a.time === '18:00'));
+      const loop = await C.raw('PATCH', '/api/items/G3', { body: { parent: 'S1' } });
+      assert.strictEqual(loop.status, 400);
+      const self = await C.raw('PATCH', '/api/items/G3', { body: { parent: 'G3' } });
+      assert.strictEqual(self.status, 400);
+    });
+    await check('parent used: making a child can mark the parent used', async () => {
+      const r = await C.post('/api/items', { type_id: B.types.find((x) => x.prefix === 'G').id, parent: 'C9', parent_used: true, started_on: today });
+      assert.deepStrictEqual(r.codes, ['G4']);
+      const c9 = (await C.get('/api/items/C9')).item;
+      assert.deepStrictEqual([c9.status, c9.finished_on], ['used', today]);
+    });
+
     const jpeg = (tag) => Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.from(`spora-test-${tag}`), Buffer.from([0xff, 0xd9])]);
     let photoUid = null;
-
-    await check('AC1: 8 jars, each logged clean with a photo (well under 2 minutes)', async () => {
-      const round = (await C.get('/api/today')).round.slice(0, 8);
-      assert.strictEqual(round.length, 8, 'round shorter than 8');
-      const t0 = Date.now();
-      for (const r of round) {
-        await C.post('/api/quick', { code: r.code, kind: 'ok', date: today });
-        const thumb = jpeg('t-' + r.code); const full = jpeg('f-' + r.code);
-        const p = await C.upload(`/api/photos?code=${r.code}&date=${today}&w=1600&h=1200`, thumb, full);
-        assert.ok(p.uid && p.eventId, JSON.stringify(p));
-        photoUid = photoUid || p.uid;
-      }
-      const ms = Date.now() - t0;
-      assert.ok(ms < 120000, `${ms} ms`);
-      for (const r of round) {
-        const d = await C.get(`/api/containers/${r.code}`);
-        assert.strictEqual(d.container.last_check_date, today, `${r.code} last check`);
-        assert.ok(d.photos.length >= 1, `${r.code} has no photo`);
-      }
-    });
-    await check('photos are served to the logged-in user only, byte for byte', async () => {
+    await check('photos: the first makes a log entry, the next joins it; served to the logged-in user only', async () => {
+      const p1 = await C.upload(`/api/photos?code=G1&date=${today}&time=10:00&w=1600&h=1200`, jpeg('t1'), jpeg('f1'));
+      assert.ok(p1.uid && p1.activity_id, JSON.stringify(p1));
+      const p2 = await C.upload(`/api/photos?code=G1&date=${today}&w=1600&h=1200&activity=${p1.activity_id}`, jpeg('t2'), jpeg('f2'));
+      assert.strictEqual(p2.activity_id, p1.activity_id);
+      photoUid = p1.uid;
+      const d = await C.get('/api/items/G1');
+      assert.strictEqual(d.photos.length, 2);
+      assert.strictEqual(d.item.photo_count, 2);
+      assert.strictEqual(d.activity.find((a) => a.id === p1.activity_id).photos.length, 2);
       const r = await C.raw('GET', `/photos/${photoUid}_t.jpg`);
       assert.strictEqual(r.status, 200);
       assert.strictEqual(r.headers.get('content-type'), 'image/jpeg');
       assert.match(r.headers.get('cache-control'), /private/);
-      const buf = Buffer.from(await r.arrayBuffer());
-      assert.ok(buf.toString().startsWith(jpeg('t-x').subarray(0, 4).toString()) && buf.toString().includes('spora-test-t-'));
-      const anon = await fetch(`${S1.base}/photos/${photoUid}.jpg`);
-      assert.strictEqual(anon.status, 401);
-      const notJpeg = await C.raw('POST', '/api/photos?code=C3', { raw: Buffer.from('hello world!'), headers: { 'content-type': 'image/jpeg', 'x-thumb-bytes': '5' } });
+      assert.ok(Buffer.from(await r.arrayBuffer()).toString().includes('spora-test-t1'));
+      assert.strictEqual((await fetch(`${S1.base}/photos/${photoUid}.jpg`)).status, 401);
+      const notJpeg = await C.raw('POST', '/api/photos?code=G1', { raw: Buffer.from('hello world!'), headers: { 'content-type': 'image/jpeg', 'x-thumb-bytes': '5' } });
       assert.strictEqual(notJpeg.status, 400);
+      const other = await C.raw('POST', `/api/photos?code=G2&activity=${p1.activity_id}`, { raw: Buffer.concat([jpeg('a'), jpeg('b')]), headers: { 'content-type': 'image/jpeg', 'x-thumb-bytes': String(jpeg('a').length) } });
+      assert.strictEqual(other.status, 400, 'a photo cannot join another item\'s log entry');
     });
-    await check('quick log can be undone (event voided, never deleted)', async () => {
-      const r = await C.post('/api/quick', { code: 'C3', kind: 'watch', observation: 'test - undo me' });
-      assert.ok(r.eventId);
-      assert.strictEqual((await C.get('/api/containers/C3')).container.watch, 1);
-      const v = await C.post(`/api/events/${r.eventId}/void`, { reason: 'undo', restore: true });
-      assert.deepStrictEqual(v.restored, ['C3']);
-      const d = await C.get('/api/containers/C3');
-      const ev = d.events.find((e) => e.id === r.eventId);
-      assert.ok(ev && ev.voided_at, 'voided event still listed with voided_at');
-      assert.strictEqual(d.container.watch, 0, 'watch flag rolled back');
+    await check('hiding a photo keeps the file and the row', async () => {
+      const d0 = await C.get('/api/items/G1');
+      await C.post(`/api/photos/${d0.photos[1].uid}/hide`);
+      const d = await C.get('/api/items/G1');
+      assert.strictEqual(d.photos.length, 1);
+      assert.strictEqual((await C.raw('GET', `/photos/${d0.photos[1].uid}.jpg`)).status, 200);
     });
-    await check('undo of coverage puts back state and coverage; nothing is rolled back over a later event', async () => {
-      const before = (await C.get('/api/containers/C3')).container;
-      const r = await C.post('/api/quick', { code: 'C3', kind: 'coverage', coverage: 90 });
-      assert.strictEqual((await C.get('/api/containers/C3')).container.coverage_pct, 90);
-      await C.post(`/api/events/${r.eventId}/void`, { reason: 'undo', restore: true });
-      const after = (await C.get('/api/containers/C3')).container;
-      assert.deepStrictEqual([after.state, after.coverage_pct], [before.state, before.coverage_pct]);
-      const a = await C.post('/api/quick', { code: 'C3', kind: 'watch' });
-      await C.post('/api/quick', { code: 'C3', kind: 'ok' });
-      const v = await C.post(`/api/events/${a.eventId}/void`, { reason: 'late undo', restore: true });
-      assert.deepStrictEqual(v.restored, [], 'a later event blocks the rollback');
+    await check('labels: printing marks items as labelled', async () => {
+      const r = await C.post('/api/labels/printed', { codes: ['S1', 'g4'] });
+      assert.strictEqual(r.count, 2);
+      const all = (await C.get('/api/items?scope=all')).items;
+      assert.ok(all.find((x) => x.code === 'G4').labelled_at);
+      assert.ok(!all.find((x) => x.code === 'G1').labelled_at);
     });
-
-    let runCode;
-    await check('AC2: a run with 6 jars shows its equivalent and a check task 5 days out', async () => {
-      const r = await C.post('/api/runs', { date: today, minutes: 90, temp: 117, complete: true,
-        newContainers: [{ type: 'GRAIN', count: 6, control: true }] });
-      runCode = r.code;
-      const d = await C.get(`/api/runs/${runCode}`);
-      assert.strictEqual(d.contents.filter((c) => c.in_load).length, 6);
-      assert.strictEqual(d.run.equivalent_minutes_121c, 35.8);
-      assert.strictEqual(d.run.load_type, 'GRAIN');
-      assert.strictEqual(d.run.below_target, true, 'GRAIN target is 60 min');
-      assert.strictEqual(d.run.check_due, dayOffset(5));
-      assert.ok(d.control && d.control.code, 'control jar set');
-      assert.ok(d.tasks.some((t) => t.due_from === dayOffset(5) && t.status === 'PLANNED'), JSON.stringify(d.tasks));
-      assert.ok(d.contents.every((c) => c.state === 'CHECK_PENDING'), 'contents wait for the check');
+    await check('trash: an item, a strain and a supply go to the trash and come back', async () => {
+      await C.post('/api/items/M5/trash');
+      assert.ok(!(await C.get('/api/items?scope=all')).items.some((x) => x.code === 'M5'));
+      const strain = await C.post('/api/strain', { name: 'Test soj', abbr: 'TS', species: 'Pleurotus djamor', colonize_days: { [B.types[0].id]: 9 } });
+      await C.post(`/api/strain/${strain.id}/trash`);
+      const sup = (await C.get('/api/supplies')).supplies.find((s) => s.name === 'Test raž');
+      await C.post(`/api/supply/${sup.id}/trash`);
+      const tr = await C.get('/api/trash');
+      assert.deepStrictEqual([tr.items.map((x) => x.code), tr.strains.map((x) => x.abbr), tr.supplies.map((x) => x.name)], [['M5'], ['TS'], ['Test raž']]);
+      const m5 = await C.get('/api/items/M5');
+      assert.ok(m5.item.deleted_at, 'a trashed item can still be opened (from its QR)');
+      assert.strictEqual((await C.post('/api/items', { type_id: B.types.find((x) => x.prefix === 'M').id })).codes[0], 'M6', 'a code in the trash is not reused');
+      await C.post('/api/items/M5/restore');
+      await C.post(`/api/strain/${strain.id}/restore`);
+      assert.ok((await C.get('/api/items?scope=all')).items.some((x) => x.code === 'M5'));
+      assert.ok((await C.get('/api/bootstrap')).strains.some((s) => s.abbr === 'TS'));
+      const again = await C.get('/api/items/M5');
+      assert.deepStrictEqual(again.activity.slice(0, 2).map((a) => a.kind), ['restore', 'trash']);
     });
-    await check('run verdict: control clean -> run CLEAN, contents CLEAN', async () => {
-      await C.post(`/api/runs/${runCode}/verdict`, { date: today, results: [] });
-      const d = await C.get(`/api/runs/${runCode}`);
-      assert.strictEqual(d.run.result, 'CLEAN');
-      assert.ok(d.contents.every((c) => c.state === 'CLEAN'), d.contents.map((c) => `${c.code}:${c.state}`).join(' '));
-      assert.ok(d.tasks.every((t) => t.status !== 'PLANNED'), 'check task closed');
+    await check('strain colonization days override the type default in the estimate', async () => {
+      const po = B.strains.find((s) => s.abbr === 'PO');
+      const gType = B.types.find((x) => x.prefix === 'G');
+      await C.json('PATCH', `/api/strain/${po.id}`, { colonize_days: { [gType.id]: 10 } });
+      const d = await C.get('/api/items/G2');
+      assert.strictEqual(d.item.colonize_days, 10);
+      assert.strictEqual(d.estimate, addDaysIso(d.item.started_on, 10));
+      const s = await C.get(`/api/strain/${po.id}`);
+      assert.deepStrictEqual(s.colonize_days, { [gType.id]: 10 });
     });
-
-    let newAgar;
-    await check('AC3: transfer C3 -> new agar fills species, parent and passage', async () => {
-      const c3 = (await C.get('/api/containers/C3')).container;
-      const r = await C.postConfirm('/api/transfer', { source: 'C3', targets: [{ new: { type: 'AGAR', count: 1 } }], workspace: 'SAB' });
-      assert.strictEqual(r.targets.length, 1);
-      newAgar = r.targets[0];
-      assert.match(newAgar, /^A\d+$/);
-      const d = await C.get(`/api/containers/${newAgar}`);
-      assert.strictEqual(d.container.species_code, c3.species_code);
-      assert.strictEqual(d.container.strain_name, c3.strain_name);
-      assert.strictEqual(d.container.parent_code, 'C3');
-      assert.strictEqual(d.container.passage, c3.passage + 1);
-      assert.strictEqual(d.container.state, 'INOCULATED');
-      assert.ok(d.events[0].links.some((l) => l.code === 'C3' && l.role === 'SOURCE'));
-      const lin = await C.get('/api/lineage/C3');
-      assert.ok(JSON.stringify(lin.root).includes(`"${newAgar}"`), 'new jar in the lineage tree');
+    await check('item types: new type gets codes from its prefix; prefixes are unique', async () => {
+      const t = await C.post('/api/item_type', { prefix: 'b', name_hr: 'Blok', name_en: 'Block', icon: 'block', colonize_days: 30, in_planner: true });
+      const r = await C.post('/api/items', { type_id: t.id, parent: 'G2', started_on: today });
+      assert.deepStrictEqual(r.codes, ['B1']);
+      const dup = await C.raw('POST', '/api/item_type', { body: { prefix: 'B', name_hr: 'x', name_en: 'x' } });
+      assert.strictEqual(dup.status, 400);
     });
-
-    await check('AC4: print from position 5, history recorded, code locked, the QR opens the jar', async () => {
-      const queue = (await C.get('/api/labels/queue')).queue;
-      assert.ok(queue.some((q) => q.code === newAgar), 'new agar is in the label queue');
-      const codes = [newAgar, ...queue.filter((q) => q.code !== newAgar).slice(0, 2).map((q) => q.code)];
-      const rendered = (await C.post('/api/labels/render', { codes })).labels;
-      assert.strictEqual(rendered.length, 3);
-      assert.ok(rendered[0].lines[0].startsWith(newAgar + ' · '), rendered[0].lines[0]);
-      await C.post('/api/labels/printed', { codes, positions: [5, 6, 7], origin: S1.base });
-      const after = (await C.get('/api/labels/queue')).queue;
-      assert.ok(!after.some((q) => codes.includes(q.code)), 'printed labels left the queue');
-      const d = await C.get(`/api/containers/${newAgar}`);
-      assert.strictEqual(d.prints[0].sheet_position, 5);
-      assert.strictEqual(d.label.outdated, false);
-      const rename = await C.raw('PATCH', `/api/containers/${newAgar}`, { body: { code: 'A99' } });
-      assert.strictEqual(rename.status, 400, 'printed code must not change');
-      // "scan one of those labels": the QR the label carries decodes to a URL that opens the jar
-      const url = qrDecode(QR.encode(`${S1.base}/c/${newAgar}`).modules).text;
-      const u = new URL(url);
-      assert.strictEqual(u.pathname, `/c/${newAgar}`);
-      assert.strictEqual((await C.raw('GET', u.pathname)).status, 200);
-      assert.strictEqual((await C.get(`/api/containers/${decodeURIComponent(u.pathname.slice(3))}`)).container.code, newAgar);
+    await check('analytics: counts, contamination rate and groupings follow the filters', async () => {
+      const a = await C.get('/api/analytics?days=all');
+      const all = (await C.get('/api/items?scope=all')).items;
+      assert.strictEqual(a.active.n, all.filter((x) => !['used', 'gifted', 'contaminated', 'failed'].includes(x.status)).length);
+      const born = all.filter((x) => x.status !== 'planned');
+      assert.strictEqual(a.contam_rate.n, born.length);
+      assert.strictEqual(a.contam_rate.contaminated, born.filter((x) => x.status === 'contaminated').length);
+      assert.strictEqual(a.harvest.fresh_total, 642.5);
+      assert.strictEqual(a.harvest.dry_total, 21.4);
+      const cups = a.by_type.find((r) => r.label_hr === 'Čašica (agar)');
+      assert.deepStrictEqual([cups.n, cups.contaminated], [12, 8]);
+      assert.ok(a.by_tag.some((r) => r.key === 'R03'));
+      const he = await C.get(`/api/analytics?days=all&strain=${B.strains.find((s) => s.abbr === 'HE').id}`);
+      assert.ok(he.contam_rate.n < a.contam_rate.n && he.contam_rate.n > 0);
+      const week = await C.get('/api/analytics?days=7');
+      assert.strictEqual(week.to, today);
+      assert.ok(week.contam_rate.n <= a.contam_rate.n);
     });
-    await check('label goes out of date when its text changes, and back in the queue', async () => {
-      await C.post('/api/quick', { code: newAgar, kind: 'coverage', coverage: 30 });
-      const stateBefore = (await C.get(`/api/containers/${newAgar}`)).container.state;
-      await C.post('/api/events', { codes: [newAgar], action: 'FRIDGE', location: 'FR' });
-      const d = await C.get(`/api/containers/${newAgar}`);
-      assert.strictEqual(d.container.state, 'STORED', 'fridge sets STORED');
-      assert.strictEqual(d.label.outdated, true, 'the ❄ date changes the label');
-      assert.ok((await C.get('/api/labels/queue')).queue.some((q) => q.code === newAgar));
-      await C.post('/api/events', { codes: [newAgar], action: 'FRIDGE', location: 'INC' });
-      assert.strictEqual((await C.get(`/api/containers/${newAgar}`)).container.state, stateBefore, 'leaving the fridge restores the state');
-    });
-
-    await check('AC5: contaminated -> see what shares its run -> discard with a reason', async () => {
-      const rel = await C.get('/api/containers/G2/related');
-      const runMates = (rel.run || []).map((c) => c.code);
-      assert.ok(runMates.includes('G1') && runMates.includes('G3'), `run mates: ${runMates}`);
-      await C.postConfirm('/api/contaminate', { code: 'G2', contamination: 'TRI', observation: 'green patch', watch: ['G1'], discard: true });
-      const d = await C.get('/api/containers/G2');
-      assert.strictEqual(d.container.state, 'CONTAMINATED');
-      assert.ok(d.container.retired_at, 'retired');
-      assert.strictEqual(d.container.retired_reason, 'CONTAMINATED');
-      assert.ok(d.events.some((e) => e.contamination_code === 'TRI'));
-      assert.strictEqual((await C.get('/api/containers/G1')).container.watch, 1, 'G1 is watched');
-      const alive = (await C.get('/api/containers?scope=alive')).containers.map((c) => c.code);
-      assert.ok(!alive.includes('G2'), 'G2 left the alive list');
-      assert.ok((await C.get('/api/containers?scope=all')).containers.some((c) => c.code === 'G2'), 'but is kept');
-    });
-
-    let oldRun; let oldMedia;
-    await check('AC6: Today shows overdue checks and jars unchecked for 3+ days', async () => {
-      const r = await C.post('/api/runs', { date: dayOffset(-7), minutes: 60, temp: 121, complete: true, newContainers: [{ type: 'MEDIA', count: 1 }] });
-      oldRun = r.code;
-      oldMedia = (await C.get(`/api/runs/${oldRun}`)).contents[0].code;
-      const t = await C.get('/api/today');
-      assert.ok(t.tasks.some((x) => x.run_code === oldRun && x.overdue), `tasks: ${JSON.stringify(t.tasks.map((x) => [x.run_code, x.overdue]))}`);
-      assert.ok(t.runs.some((x) => x.code === oldRun && x.overdue));
-      const row = t.round.find((x) => x.code === oldMedia);
-      assert.ok(row && row.unchecked && row.days_since_check >= 3, JSON.stringify(row));
-      assert.ok(t.unchecked >= 1);
-      assert.ok(t.labelQueue >= 1);
-      // round order: longest unchecked first
-      const ages = t.round.map((x) => x.last_check_at || '');
-      assert.deepStrictEqual(ages, [...ages].sort());
-    });
-    await check('event correction is kept in the audit log', async () => {
-      const ev = (await C.get(`/api/containers/${newAgar}`)).events.find((e) => e.action_code === 'CHECK' || e.action_code === 'XFER');
-      await C.raw('PATCH', `/api/events/${ev.id}`, { body: { observation: 'corrected text' } }).then(async (r) => assert.strictEqual(r.status, 200, await r.text()));
-      const ex = await C.get('/api/export/json');
-      assert.ok(ex.tables.audit_log.some((a) => a.table_name === 'event' && a.row_id === ev.id), 'audit row for the event');
-    });
-    await check('settings: constants are editable and validated', async () => {
-      const r = await C.raw('PUT', '/api/settings', { body: { uncheckedDays: 4 } });
-      assert.strictEqual(r.status, 200, await r.text());
-      assert.strictEqual((await C.get('/api/bootstrap')).settings.uncheckedDays, 4);
-      assert.strictEqual((await C.raw('PUT', '/api/settings', { body: { uncheckedDays: -2 } })).status, 400);
-      await C.raw('PUT', '/api/settings', { body: { uncheckedDays: 3 } });
+    await check('settings: label sheet and QR address are validated', async () => {
+      const ok = await C.raw('PUT', '/api/settings', { body: { publicUrl: 'https://spora.appnest.online/', labelSheet: { ...B.settings.labelSheet, cols: 3, rows: 7, labelH: 42.4 } } });
+      assert.strictEqual(ok.status, 200, await ok.text());
+      const s = (await C.get('/api/bootstrap')).settings;
+      assert.strictEqual(s.publicUrl, 'https://spora.appnest.online');
+      assert.strictEqual(s.labelSheet.rows, 7);
+      assert.strictEqual((await C.raw('PUT', '/api/settings', { body: { publicUrl: 'javascript:alert(1)' } })).status, 400);
+      assert.strictEqual((await C.raw('PUT', '/api/settings', { body: { labelSheet: { ...s.labelSheet, cols: 2.5 } } })).status, 400);
+      assert.strictEqual((await C.raw('PUT', '/api/settings', { body: { nope: 1 } })).status, 400);
     });
 
     let counts;
-    await check('AC7a: JSON export has every table, CSV export is a zip of CSVs', async () => {
+    await check('JSON export has every table, CSV export is a zip of CSVs', async () => {
       const ex = await C.get('/api/export/json');
       const D = require('./domain');
       assert.deepStrictEqual(Object.keys(ex.tables).sort(), [...D.EXPORT_TABLES].sort());
-      counts = { container: ex.tables.container.length, event: ex.tables.event.length, photo: ex.tables.photo.length, run: ex.tables.sterilization_run.length };
+      counts = { item: ex.tables.item.length, activity: ex.tables.activity.length, photo: ex.tables.photo.length, stock_move: ex.tables.stock_move.length };
       const csv = await C.raw('GET', '/api/export/csv');
       assert.strictEqual(csv.status, 200);
       const file = path.join(TMP, 'export.zip');
@@ -486,13 +547,13 @@ async function main() {
       const z = readZip(file);
       try {
         assert.strictEqual(z.length, D.EXPORT_TABLES.length);
-        const c = z.find((e) => e.name === 'container.csv').read().toString('utf8');
+        const c = z.find((e) => e.name === 'item.csv').read().toString('utf8');
         assert.ok(c.startsWith('﻿'), 'BOM');
-        assert.strictEqual(c.trim().split('\r\n').length, counts.container + 1);
+        assert.strictEqual(c.trim().split('\r\n').length, counts.item + 1);
       } finally { z.close(); }
     });
     let backupFile;
-    await check('AC7b: backup zip from the app holds the database and every photo', async () => {
+    await check('backup zip from the app holds the database and every photo', async () => {
       const r = await C.raw('GET', '/api/backup');
       assert.strictEqual(r.status, 200);
       backupFile = path.join(TMP, 'from-app.zip');
@@ -516,8 +577,7 @@ async function main() {
       assert.deepStrictEqual(left.filter((f) => f.endsWith('.zip')).length, 2);
       assert.ok(left.includes('notes.txt') && left.includes('spora-backup-2020-01-02-0000.zip') && !left.includes('spora-backup-2020-01-01-0000.zip'), left.join(', '));
     });
-
-    await check('AC7c: restore into a fresh instance - same data, photos, password', async () => {
+    await check('restore into a fresh instance - same data, photos, password', async () => {
       const r = admin(['restore', backupFile], { dataDir: DATA2 });
       assert.strictEqual(r.status, 0, r.stderr || r.stdout);
       const S2 = await startServer(DATA2, servers);
@@ -526,11 +586,9 @@ async function main() {
       assert.strictEqual(login.status, 200);
       C2.cookie = login.headers.get('set-cookie').split(';')[0];
       const ex = await C2.get('/api/export/json');
-      assert.deepStrictEqual({ container: ex.tables.container.length, event: ex.tables.event.length, photo: ex.tables.photo.length, run: ex.tables.sterilization_run.length }, counts);
-      assert.strictEqual((await C2.get(`/api/containers/${newAgar}`)).container.parent_code, 'C3');
+      assert.deepStrictEqual({ item: ex.tables.item.length, activity: ex.tables.activity.length, photo: ex.tables.photo.length, stock_move: ex.tables.stock_move.length }, counts);
+      assert.strictEqual((await C2.get('/api/items/S1')).item.parent_code, 'G3');
       assert.strictEqual((await C2.raw('GET', `/photos/${photoUid}.jpg`)).status, 200);
-      const st = admin(['status'], { dataDir: DATA2 });
-      assert.match(st.stdout, /state drift\s+none/);
       const again = admin(['restore', backupFile], { dataDir: DATA2 });
       assert.notStrictEqual(again.status, 0, 'restore over existing data needs --force');
     });
@@ -538,26 +596,28 @@ async function main() {
     await check('the database refuses deletes of history and renames of printed codes', () => {
       const { DatabaseSync } = require('node:sqlite');
       const db = new DatabaseSync(path.join(DATA, 'spora.db'));
+      db.exec("INSERT INTO vendor (name) VALUES ('Test dobavljač')");
       try {
         for (const [sql, re] of [
-          ['DELETE FROM event WHERE id = (SELECT MIN(id) FROM event)', /append-only/],
-          ['DELETE FROM event_container WHERE event_id = (SELECT MIN(event_id) FROM event_container)', /append-only/],
-          ['DELETE FROM container WHERE code = \'G2\'', /never deleted/],
+          ['DELETE FROM activity WHERE id = (SELECT MIN(id) FROM activity)', /append-only/],
+          ['UPDATE activity SET text = \'x\' WHERE id = (SELECT MIN(id) FROM activity)', /append-only/],
+          ['DELETE FROM stock_move', /append-only/],
+          ['UPDATE stock_move SET delta = 0', /append-only/],
+          ["DELETE FROM item WHERE code = 'G2'", /never deleted/],
           ['DELETE FROM photo', /never deleted/],
-          ['DELETE FROM label_print', /never deleted/],
-          ['DELETE FROM sterilization_run', /never deleted/],
-          ['DELETE FROM audit_log', /append-only/],
-          [`UPDATE container SET code = 'A98' WHERE code = '${newAgar}'`, /printed label/],
+          ['DELETE FROM strain', /never deleted/],
+          ['DELETE FROM location', /never deleted/],
+          ['DELETE FROM supply', /never deleted/],
+          ['DELETE FROM recipe', /never deleted/],
+          ['DELETE FROM vendor', /never deleted/],
+          ['DELETE FROM item_type', /never deleted/],
+          ["UPDATE item SET code = 'X98' WHERE code = 'S1'", /never changes/],
         ]) assert.throws(() => db.exec(sql), re, sql);
       } finally { db.close(); }
     });
-    await check('no state drift after the whole run', async () => {
-      const st = admin(['status']);
-      assert.match(st.stdout, /state drift\s+none/, st.stdout);
-    });
     await check('logout ends the session', async () => {
       await C.post('/api/logout', {});
-      assert.strictEqual((await C.raw('GET', '/api/today')).status, 401);
+      assert.strictEqual((await C.raw('GET', '/api/bootstrap')).status, 401);
     });
   } finally {
     for (const s of servers) await s.stop();
@@ -617,14 +677,7 @@ function client(base) {
       return j;
     },
     get: (p) => c.json('GET', p),
-    post: (p, body) => c.json('POST', p, body),
-    // the client re-sends with confirm: true after showing the warnings
-    async postConfirm(p, body) {
-      try { return await c.post(p, body); } catch (e) {
-        if (e.status === 409 && e.body && e.body.code === 'confirm') return c.post(p, { ...body, confirm: true });
-        throw e;
-      }
-    },
+    post: (p, body = {}) => c.json('POST', p, body),
     async upload(p, thumb, full) {
       const r = await c.raw('POST', p, { raw: Buffer.concat([thumb, full]), headers: { 'content-type': 'image/jpeg', 'x-thumb-bytes': String(thumb.length) } });
       const j = await r.json();

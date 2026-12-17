@@ -1,15 +1,16 @@
 /**
  * Spora - seed: the lab as it stood on 17 December 2026 (handoff section 10).
  *
- * The history is replayed through the same domain functions the app uses
- * (runs, clones, transfers, contamination), so the event log, lineage,
- * passages and run verdicts are exactly what the app would have produced.
- * All seeded events carry source = 'SEED'.
+ * Strains, locations, supplies (with the equipment), recipes and every item
+ * from the handoff, live and finished. The history is replayed through the
+ * same functions the app uses, so each item's log reads as if it had been
+ * kept in Spora from the start.
  *
- * Where the handoff did not say, nothing is made up silently: those spots
- * carry "[seed]" in a note, and the summary printed at the end lists them.
- * The Excel tracker and bukovaca-handoff-2026-12-06.md are authoritative -
- * correct anything here in the app (edits are audited).
+ * Sterilization runs became tags (R01-R04) plus a note on each item, so the
+ * Analytics page can still compare them.
+ *
+ * Where the handoff does not say, the guess is listed in ASSUMPTIONS and
+ * printed after seeding. Correct anything in the app.
  *
  * Run once on an empty database:  node admin.js seed
  */
@@ -19,206 +20,153 @@ const { q, tx } = require('./db');
 const D = require('./domain');
 
 const ASSUMPTIONS = [
-  'R01 date is approximate ("~late Nov") - set to 24.11.2026.',
-  'R01 load = C1, C2, C3 (3 small agar jars) + L1 (LC broth 200 ml).',
-  'C3 is linked to strain Fridrih 2L4707 like C1/C2.',
-  'L1 parent = C2 (the working plate that also fed G1-G3).',
-  'U1-U6 agar came from R03 (the run whose port fell out; "downstream cups contaminated").',
-  'U1-U3 (HE clones) dated 09.12 with M1; contamination code UNKNOWN, discarded 12.12.',
-  'C1 went into the fridge on 06.12 (date unknown) - its label shows no ❄ date until you set "stored" on C1.',
-  'The six injection-test cups are U7-U12 (U7-U9 contaminated 16.12, U10-U12 still pending).',
-  'Methods/workspaces left empty where the handoff does not name them (stats treat them as unknown).',
+  'R01 ("~late Nov") dated 24.11.2026; it held C1, C2, C3 and L1.',
+  'C3 is the same strain as C1/C2 (Fridrih 2L4707).',
+  'L1 (liquid culture) came from C2.',
+  'U1-U6 were poured from the R03 agar (the run whose port fell out).',
+  'U1-U3 (HE): contamination type unknown, finished 12.12.',
+  'C1 went into the fridge on 06.12 (the handoff gives no date).',
+  'The six injection-test cups are U7-U12: U7-U9 contaminated 16.12, U10-U12 still clean.',
+  'Supplies whose amounts the handoff does not give are "not tracked" - switch tracking on and enter the amount.',
 ];
 
 function seed(db) {
-  const n = q(db, 'SELECT COUNT(*) n FROM container').get().n;
-  if (n > 0) throw new Error(`The database already has ${n} containers - seed only runs on an empty database.`);
+  const n = q(db, 'SELECT COUNT(*) n FROM item').get().n;
+  if (n > 0) throw new Error(`The database already has ${n} items - seed only runs on an empty database.`);
 
-  return D.withSource(db, 'SEED', () => tx(db, () => {
-    const L = (name, body) => D.createLookup(db, name, body);
+  return tx(db, () => {
+    const E = (kind, body) => D.createEntity(db, kind, body).id;
+    const type = Object.fromEntries(q(db, 'SELECT prefix, id FROM item_type').all().map((r) => [r.prefix, r.id]));
 
-    /* ---------------- species */
-    const PO = L('species', {
-      code: 'PO', latin_name: 'Pleurotus ostreatus', name_hr: 'bukovača', name_en: 'oyster mushroom', substrate_mode: 'PASTEURIZED',
-      grain_shake_pct: 30,
-      stages: {
-        AGAR_COLONIZED: [7, 14], GRAIN_COLONIZED: [14, 21], SUBSTRATE_COLONIZED: [14, 21],
-        PINS_AFTER_SLITS: [5, 10], HARVEST_AFTER_PINS: [3, 5], NEXT_FLUSH: [10, 14],
-      },
+    /* ---------------- strains */
+    const PO = E('strain', {
+      name: 'Bukovača · Fridrih 2L4707', abbr: 'PO', species: 'Pleurotus ostreatus', tags: 'pasterizirano',
+      description: 'Klon iz trgovine Fridrih, lot 2L4707, kupljeno 24.11.2026. Unutarnji dio drške.',
     });
-    const PE = L('species', { code: 'PE', latin_name: 'Pleurotus eryngii', name_hr: 'kraljevska bukovača', name_en: 'king oyster', substrate_mode: 'STERILIZED' });
-    const HE = L('species', { code: 'HE', latin_name: 'Hericium erinaceus', name_hr: 'lavlja griva', name_en: "lion's mane", substrate_mode: 'STERILIZED' });
+    const PE = E('strain', { name: 'Kraljevska bukovača', abbr: 'PE', species: 'Pleurotus eryngii', tags: 'sterilizirano', description: 'Klon, 09.12.2026.' });
+    const HE = E('strain', { name: 'Lavlja griva', abbr: 'HE', species: 'Hericium erinaceus', tags: 'sterilizirano', description: 'Klon, 09.12.2026.' });
 
-    /* ---------------- vessels, lids */
-    const jar370 = L('vessel_type', { name: 'staklenka 370 ml', nominal_volume_ml: 370, material: 'GLASS', autoclavable: 1 });
-    const jar720 = L('vessel_type', { name: 'staklenka 720 ml', nominal_volume_ml: 720, material: 'GLASS', autoclavable: 1 });
-    const cup = L('vessel_type', { name: 'PP čaša 120 ml', nominal_volume_ml: 120, material: 'PP', autoclavable: 0, code_prefix: 'U' });
-    L('vessel_type', { name: 'Ziploc vrećica 5 L', nominal_volume_ml: 5000, material: 'PE', autoclavable: 0 });
-    L('vessel_type', { name: 'šprica 2 ml', nominal_volume_ml: 2, material: 'PP', autoclavable: 0 });
-    L('vessel_type', { name: 'krioepruveta 1,8 ml', nominal_volume_ml: 1.8, material: 'PP', autoclavable: 1 });
+    /* ---------------- locations */
+    const INC = E('location', { name: 'Inkubacija', code: 'INC', description: 'Mrak, 20–24 °C.', sort: 10 });
+    const FR = E('location', { name: 'Hladnjak', code: 'FR', description: '2–6 °C.', arrival_status: 'stored', sort: 20 });
+    E('location', { name: 'Kuhinjska polica', code: 'KIT', sort: 30 });
+    E('location', { name: 'Shotgun komora', code: 'SGFC', sort: 40 });
+    E('location', { name: 'Šator za vlagu', code: 'TENT', sort: 50 });
 
-    L('lid_type', { name: 'metalni, obični', has_port: 0, has_filter: 0, autoclavable: 1 });
-    const lidMicro = L('lid_type', { name: 'metalni + mikropor 8 mm', has_port: 0, has_filter: 1, autoclavable: 1 });
-    const lidPort = L('lid_type', { name: 'metalni + butilni port + PTFE filter', has_port: 1, has_filter: 1, autoclavable: 1,
-      notes: 'butilni čepovi naručeni, još nisu stigli' });
-    const lidYellow = L('lid_type', { name: 'plastični žuti + port + odušak', has_port: 1, has_filter: 1, autoclavable: 1,
-      notes: 'R03: silikonski port ispao usred rada' });
-    L('lid_type', { name: 'bez poklopca', has_port: 0, has_filter: 0, autoclavable: 0 });
+    /* ---------------- supplies and equipment */
+    const sup = (name, unit, extra = {}) => E('supply', { name, unit, unlimited: 1, ...extra });
+    const agarAgar = sup('Agar-agar', 'g');
+    const med = sup('Med', 'g');
+    const kvasac = sup('Suhi pekarski kvasac', 'g');
+    const kokice = sup('Kokice (zrno)', 'g');
+    const bukva = sup('Bukovi peleti', 'g');
+    const tvrdo = sup('Peleti tvrdog drva', 'g');
+    const mekinje = sup('Pšenične mekinje', 'g');
+    E('supply', { name: 'PTFE filter 0,22 µm, 25 mm', unit: 'kom', quantity: 10, low_level: 3, low_warn: 1, tags: 'LC',
+      notes: 'Za poklopce tekuće kulture kao trajni odušak.' });
+    sup('Igla 18G', 'kom');
+    sup('Igla 21G', 'kom');
+    E('supply', { name: 'Igla 14G', unit: 'kom', quantity: 0, notes: 'Naručeno.' });
+    E('supply', { name: 'Butilni čep', unit: 'kom', quantity: 0, notes: 'Naručeno, još nije stiglo.' });
+    sup('Metalni poklopac (twist-off)', 'kom');
+    sup('Metalni poklopac, rupa 8 mm + mikropor', 'kom');
+    sup('Staklenka 370 ml', 'kom');
+    sup('Staklenka 720 ml', 'kom');
+    sup('PP čašica 120 ml', 'kom', { notes: 'Nije za autoklav.' });
+    sup('Ziploc vrećica 5 L', 'kom');
+    sup('Šprica 2 ml', 'kom');
+    sup('Krioepruveta 1,8 ml', 'kom');
+    sup('Ekspres lonac Tefal Secure Chrono P2594401, 8 L', 'kom', { tags: 'oprema',
+      notes: '80 kPa ≈ 117 °C na programu za meso. Nikad brzo ispuštanje pare.' });
 
     /* ---------------- recipes */
-    const agar = L('recipe', {
-      name: 'Agar 2 %', label_name: 'AGAR 2 %', produces_type: 'AGAR', sterilization_load: 'AGAR',
-      base_amount: 250, base_unit: 'ml', base_name: 'voda', default_sterilization_minutes: 60,
-      ingredients: [{ name: 'agar-agar', amount: 5, unit: 'g' }, { name: 'med', amount: 5, unit: 'g' }],
-    });
-    const broth = L('recipe', {
-      name: 'LC juha 4 % med', label_name: 'LC 4 %', produces_type: 'LIQUID_CULTURE', sterilization_load: 'BROTH',
-      base_amount: 250, base_unit: 'ml', base_name: 'voda', default_sterilization_minutes: 60,
-      notes: '60-90 min. Kvasac se dodaje prije sterilizacije.',
-      ingredients: [{ name: 'med', amount: 10, unit: 'g' }, { name: 'suhi pekarski kvasac', amount: 0.5, unit: 'g', notes: 'prije sterilizacije' }],
-    });
-    const popcorn = L('recipe', {
-      name: 'Kokice (zrno)', label_name: 'KOKICE', produces_type: 'GRAIN', sterilization_load: 'GRAIN',
-      base_amount: 278, base_unit: 'g', base_name: 'kokice, suho', default_sterilization_minutes: 90,
-      notes: 'Po staklenki od 720 ml. Namakati 24 h hladno, prokuhati, osušiti, napuniti ¾. 90 min (testirano).',
-      ingredients: [],
-    });
-    L('recipe', {
-      name: 'Pasterizirani peleti', label_name: 'BUKVA', produces_type: 'SUBSTRATE', sterilization_load: 'PASTEURIZED',
-      base_amount: 1000, base_unit: 'g', base_name: 'bukovi peleti, suho',
-      notes: '1 kg suhih bukovih peleta + 1,4 L kipuće vode, 16 % micelija. Bez suplementa.',
-      ingredients: [{ name: 'kipuća voda', amount: 1400, unit: 'ml' }],
-    });
-    L('recipe', {
-      name: 'Suplementirani sterilizirani supstrat', label_name: 'SUPL. 15 %', produces_type: 'SUBSTRATE', sterilization_load: 'SUPP_SUBSTRATE',
-      base_amount: 1000, base_unit: 'g', base_name: 'peleti tvrdog drva, suho', default_sterilization_minutes: 150,
-      notes: 'Za PE i HE. Peleti tvrdog drva + 15 % pšeničnih mekinja, 2,5 h.',
-      ingredients: [{ name: 'pšenične mekinje', amount: 150, unit: 'g' }],
-    });
+    const agar = E('recipe', { name: 'Agar 2 %', type_id: type.A, yields: '250 ml', instructions: 'Sterilizacija 60 min.',
+      ingredients: [{ name: 'voda', amount: 250, unit: 'ml' }, { supply_id: agarAgar, amount: 5 }, { supply_id: med, amount: 5 }] });
+    const lc = E('recipe', { name: 'LC juha 4 % med', type_id: type.L, yields: '250 ml',
+      instructions: 'Kvasac se dodaje prije sterilizacije. 60–90 min.',
+      ingredients: [{ name: 'voda', amount: 250, unit: 'ml' }, { supply_id: med, amount: 10 }, { supply_id: kvasac, amount: 0.5 }] });
+    const pop = E('recipe', { name: 'Kokice (zrno)', type_id: type.G, yields: '1 staklenka 720 ml',
+      instructions: 'Namakati 24 h u hladnoj vodi, prokuhati, osušiti, napuniti ¾. Sterilizacija 90 min (testirano).',
+      ingredients: [{ supply_id: kokice, amount: 278 }] });
+    E('recipe', { name: 'Pasterizirani bukovi peleti', type_id: type.S, yields: '1 kg suhog supstrata',
+      instructions: 'Preliti kipućom vodom. 16 % micelija. Bez suplementa.',
+      ingredients: [{ supply_id: bukva, amount: 1000 }, { name: 'kipuća voda', amount: 1400, unit: 'ml' }] });
+    E('recipe', { name: 'Sterilizirani supstrat + 15 % mekinja', type_id: type.S, yields: '1 kg suhog supstrata',
+      instructions: 'Za PE i HE. Sterilizacija 2,5 h.',
+      ingredients: [{ supply_id: tvrdo, amount: 1000 }, { supply_id: mekinje, amount: 150 }] });
 
-    const agarJar = { type: 'AGAR', vessel_type_id: jar370.id, lid_type_id: lidMicro.id, recipe_id: agar.id };
-    const S = (body) => ({ time: null, confirm: true, ...body });
+    /* ---------------- helpers: replay history through the app's own functions */
+    const make = (b) => D.createItems(db, { location_id: INC, ...b }).codes;
+    const status = (code, day, st, extra = {}) => D.changeStatus(db, code, { day, time: null, status: st, ...extra });
+    const note = (code, day, text) => D.addNote(db, code, { day, time: null, text });
+    const R = {
+      R01: 'Sterilizacija R01 · ~24.11.2026. · 30 min na 117 °C · LC juha 200 ml + 3 male staklenke agara · čisto.',
+      R02: 'Sterilizacija R02 · 02.12.2026. · 90 min na 117 °C · 3 × 720 ml kokice, 278 g suho · čisto (kontrola G3 čista 5–6 dana).',
+      R03: 'Sterilizacija R03 · 07.12.2026. · 60 min na 117 °C · 250 ml agara, test žutog plastičnog poklopca · djelomično neuspjelo: silikonski port ispao, čašice dalje u lancu kontaminirane.',
+      R04: 'Sterilizacija R04 · 08.12.2026. · 60 min na 117 °C · hitni agar za M1, M2 · čisto.',
+    };
 
-    /* ---------------- R01 (~late Nov): 3 small agar jars + LC broth */
-    D.createRun(db, S({
-      date: '2026-11-24', minutes: 30, temp: 117, cooling: 'prirodno', loadType: 'BROTH', complete: true,
-      notes: '[seed] datum približan (kraj studenog). LC juha 200 ml + 3 male staklenke agara.',
-      newContainers: [
-        { ...agarJar, code: 'C1', count: 1 }, { ...agarJar, code: 'C2', count: 1 }, { ...agarJar, code: 'C3', count: 1 },
-        { type: 'LIQUID_CULTURE', code: 'L1', count: 1, vessel_type_id: jar370.id, lid_type_id: lidPort.id, recipe_id: broth.id, recipe_base_amount: 200 },
-      ],
-    }));
-
-    /* ---------------- 25.11 clones C1 (master), C2 */
-    const cl = D.clone(db, S({
-      date: '2026-11-25', species_id: PO.id,
-      newStrain: { name: 'Fridrih 2L4707', origin: 'STORE_CLONE', acquired_at: '2026-11-24', source_note: 'trgovina Fridrih, lot 2L4707, kupljeno 24.11.' },
-      clone_source_note: 'unutarnji dio drške, Fridrih lot 2L4707, kupljeno 24.11.',
-      targets: [{ code: 'C1' }, { code: 'C2' }],
-    }));
-    void cl;
-    const fridrih = q(db, "SELECT id FROM strain WHERE name = 'Fridrih 2L4707'").get();
-    D.editContainer(db, 'C1', { role: 'MASTER', notes: 'Master, nikad otvaran. Osvježiti do ~ožujka 2027.' });
-
-    D.clone(db, S({
-      date: '2026-11-28', species_id: PO.id, strain_id: fridrih.id,
-      clone_source_note: 'Fridrih lot 2L4707 [seed: soj pretpostavljen]',
-      targets: [{ code: 'C3' }],
-    }));
-    D.runVerdict(db, 'R01', S({ date: '2026-11-29', results: [] }));
-
-    /* ---------------- R02 (02.12): 3 x 720 ml popcorn, control G3 */
-    const grainJar = { type: 'GRAIN', count: 1, vessel_type_id: jar720.id, lid_type_id: lidMicro.id, recipe_id: popcorn.id, recipe_base_amount: 278 };
-    D.createRun(db, S({
-      date: '2026-12-02', minutes: 90, temp: 117, cooling: 'prirodno', loadType: 'GRAIN', complete: true,
-      notes: '3 × 720 ml kokice, 278 g suho po staklenki. Kontrola G3 čista 5-6 dana.',
-      newContainers: [{ ...grainJar, code: 'G1' }, { ...grainJar, code: 'G2' }, { ...grainJar, code: 'G3', control: true }],
-    }));
-
-    /* ---------------- 04.12 C2 -> G1, C2 -> L1 */
-    D.transfer(db, S({ date: '2026-12-04', source: 'C2', targets: [{ code: 'G1' }] }));
-    D.transfer(db, S({ date: '2026-12-04', source: 'C2', targets: [{ code: 'L1' }], observation: '[seed] roditelj pretpostavljen (C2)' }));
-    /* ---------------- 06.12 C2 -> G2; C1 into the fridge */
-    D.transfer(db, S({ date: '2026-12-06', source: 'C2', targets: [{ code: 'G2' }] }));
-    D.addEvent(db, S({ date: '2026-12-06', code: 'C1', action: 'CHECK', state: 'COLONIZED', observation: '[seed] kolonizirano prije hladnjaka - datum pretpostavljen' }));
-    D.addEvent(db, S({ date: '2026-12-06', code: 'C1', action: 'FRIDGE', location: 'FR', observation: '[seed] datum ulaska u hladnjak nepoznat - ispravi "stored" na C1' }));
-
-    /* ---------------- R03 (07.12): 250 ml agar, yellow lid test - port fell out */
-    q(db, `INSERT INTO sterilization_run (code, run_date, minutes_at_pressure, temp_c, cooling, load_type, result, completed_at, verdict_at, notes)
-           VALUES ('R03', '2026-12-07', 60, 117, 'prirodno', 'AGAR', 'FAILED', '2026-12-07', '2026-12-12', ?)`)
-      .run('250 ml agar, test žutog plastičnog poklopca. Djelomično neuspjelo: silikonski port ispao usred rada; čaše dalje u lancu kontaminirane. [seed] agar razliven u U1-U6.');
-    const r03 = q(db, "SELECT id FROM sterilization_run WHERE code = 'R03'").get().id;
-    void lidYellow;
-
-    /* ---------------- R04 (08.12): emergency agar M1, M2 */
-    const mediaJar = { type: 'MEDIA', count: 1, vessel_type_id: jar370.id, lid_type_id: lidMicro.id, recipe_id: agar.id };
-    D.createRun(db, S({
-      date: '2026-12-08', minutes: 60, temp: 117, cooling: 'prirodno', loadType: 'AGAR', complete: true,
-      notes: 'Hitni agar za M1, M2.', newContainers: [{ ...mediaJar, code: 'M1' }, { ...mediaJar, code: 'M2' }],
-    }));
-
-    /* ---------------- 08.12 R02 verdict, C2 -> G3 (whole plate, used up), L1 contaminated */
-    D.runVerdict(db, 'R02', S({ date: '2026-12-08', results: [], observation: 'kontrola G3 čista 6 dana' }));
-    D.transfer(db, S({ date: '2026-12-08', source: 'C2', targets: [{ code: 'G3' }], amount: 'cijela ploča', usedUp: true }));
-    D.contaminate(db, S({ date: '2026-12-08', code: 'L1', contamination: 'BAC', discard: true }));
-
-    /* ---------------- 09.12 clones: M1 (HE), M2 (PE) syringe-tip core; cups U1-U3 (HE), U4-U6 (PE) */
-    D.clone(db, S({ date: '2026-12-09', species_id: HE.id, method: 'ST', targets: [{ code: 'M1' }] }));
-    D.clone(db, S({ date: '2026-12-09', species_id: PE.id, method: 'ST', targets: [{ code: 'M2' }] }));
-    const cupNew = { type: 'AGAR', vessel_type_id: cup.id, recipe_id: agar.id, run_id: r03 };
-    D.clone(db, S({ date: '2026-12-09', species_id: HE.id, observation: '[seed] datum pretpostavljen', targets: [{ new: { ...cupNew, count: 3 } }] }));
-    D.clone(db, S({ date: '2026-12-09', species_id: PE.id, method: 'SC', targets: [{ new: { ...cupNew, count: 1 } }] }));
-    D.clone(db, S({ date: '2026-12-09', species_id: PE.id, targets: [{ new: { ...cupNew, count: 2 } }] }));
-
-    /* ---------------- 12.12 cups lost */
-    D.contaminate(db, S({ date: '2026-12-12', code: 'U5', contamination: 'BAC', discard: true }));
-    D.contaminate(db, S({ date: '2026-12-12', code: 'U6', contamination: 'BAC', discard: true }));
-    for (const c of ['U1', 'U2', 'U3']) {
-      D.contaminate(db, S({ date: '2026-12-12', code: c, contamination: 'UNKNOWN', discard: true,
-        observation: '[seed] kontaminirano ili odbačeno 12.-14.12. - detalji u trackeru' }));
+    // 25.11. clones C1 (master) and C2
+    make({ code: 'C1', type_id: type.C, strain_id: PO, started_on: '2026-11-25', recipe_id: agar, tags: 'master, R01',
+      description: 'Master, nikad otvaran. Osvježiti do ~ožujka 2027.', note: R.R01 });
+    make({ code: 'C2', type_id: type.C, strain_id: PO, started_on: '2026-11-25', recipe_id: agar, tags: 'R01', note: R.R01 });
+    // 28.11. C3
+    make({ code: 'C3', type_id: type.C, strain_id: PO, started_on: '2026-11-28', recipe_id: agar, tags: 'R01', note: R.R01,
+      description: 'Jedini agar bukovače izvan hladnjaka.' });
+    // 04.12. C2 -> G1, C2 -> L1
+    make({ code: 'G1', type_id: type.G, parent: 'C2', started_on: '2026-12-04', recipe_id: pop, tags: 'R02', note: R.R02,
+      description: '278 g suhih kokica, staklenka 720 ml.' });
+    make({ code: 'L1', type_id: type.L, parent: 'C2', started_on: '2026-12-04', recipe_id: lc, tags: 'R01', note: `${R.R01} 200 ml.` });
+    // 06.12. C2 -> G2; C1 colonized, into the fridge
+    make({ code: 'G2', type_id: type.G, parent: 'C2', started_on: '2026-12-06', recipe_id: pop, tags: 'R02', note: R.R02 });
+    status('C1', '2026-12-06', 'colonized');
+    D.moveItem(db, 'C1', { day: '2026-12-06', time: null, location_id: FR, note: 'Datum ulaska u hladnjak nije zabilježen.' });
+    // 08.12. whole C2 plate -> G3 (C2 used up); L1 contaminated
+    make({ code: 'G3', type_id: type.G, parent: 'C2', started_on: '2026-12-08', recipe_id: pop, tags: 'R02', parent_used: true,
+      note: `${R.R02} Cijela ploča C2 kao inokulum.`, description: 'Cijela ploča C2 kao inokulum. Bila kontrola za R02.' });
+    status('L1', '2026-12-08', 'contaminated', { contam: 'BAC', note: 'Bačeno.' });
+    // 09.12. clones: M1 (HE), M2 (PE) syringe-tip core; cups U1-U3 (HE), U4 (PE scalpel), U5-U6 (PE)
+    make({ code: 'M1', type_id: type.C, strain_id: HE, started_on: '2026-12-09', recipe_id: agar, tags: 'ST, R04', note: R.R04,
+      description: 'Metoda vrha šprice (core).' });
+    make({ code: 'M2', type_id: type.C, strain_id: PE, started_on: '2026-12-09', recipe_id: agar, tags: 'ST, R04', note: R.R04,
+      description: 'Metoda vrha šprice (core).' });
+    for (const c of ['U1', 'U2', 'U3']) make({ code: c, type_id: type.U, strain_id: HE, started_on: '2026-12-09', recipe_id: agar, tags: 'R03', note: R.R03 });
+    make({ code: 'U4', type_id: type.U, strain_id: PE, started_on: '2026-12-09', recipe_id: agar, tags: 'SC, R03', note: R.R03,
+      description: 'Klon skalpelom u PP čašici 120 ml.' });
+    for (const c of ['U5', 'U6']) make({ code: c, type_id: type.U, strain_id: PE, started_on: '2026-12-09', recipe_id: agar, tags: 'R03', note: R.R03 });
+    // 12.12. cups lost
+    status('U5', '2026-12-12', 'contaminated', { contam: 'BAC' });
+    status('U6', '2026-12-12', 'contaminated', { contam: 'BAC' });
+    for (const c of ['U1', 'U2', 'U3']) status(c, '2026-12-12', 'contaminated', { contam: 'UNKNOWN', note: 'Kontaminirano ili bačeno 12.–14.12.' });
+    // 13.12. six injection-test cups (empty agar)
+    for (const c of ['U7', 'U8', 'U9', 'U10', 'U11', 'U12']) {
+      make({ code: c, type_id: type.U, started_on: '2026-12-13', recipe_id: agar, status: 'empty', tags: 'test',
+        description: 'Test ubrizgavanja. Samo za radnu upotrebu.' });
     }
-
-    /* ---------------- 13.12 R04 verdict; six injection-test cups */
-    D.runVerdict(db, 'R04', S({ date: '2026-12-13', results: [] }));
-    D.createContainers(db, S({
-      date: '2026-12-13', type: 'MEDIA', count: 6, vessel_type_id: cup.id, recipe_id: agar.id, role: 'TEST', state: 'CHECK_PENDING',
-      notes: 'Test ubrizgavanja. Samo za radnu upotrebu.', observation: 'čaše za test ubrizgavanja',
-    }));
-
-    /* ---------------- 14.12 shakes */
-    D.addEvent(db, S({ date: '2026-12-14', codes: ['G2', 'G3'], action: 'SHAKE' }));
-
-    /* ---------------- 16.12 the round before the snapshot */
-    D.contaminate(db, S({ date: '2026-12-16', code: 'U7', contamination: 'BAC', observation: 'sjaj na rubu', discard: true }));
-    D.contaminate(db, S({ date: '2026-12-16', code: 'U8', contamination: 'BAC', observation: 'sjaj na rubu', discard: true }));
-    D.contaminate(db, S({ date: '2026-12-16', code: 'U9', contamination: 'BAC', observation: 'sjaj na rubu', discard: true }));
-    D.addEvent(db, S({ date: '2026-12-16', codes: ['U10', 'U11', 'U12'], action: 'CHECK', contamination: 'OK', observation: 'čisto, dan 3' }));
-    D.addEvent(db, S({ date: '2026-12-16', code: 'C3', action: 'CHECK', contamination: 'OK', coverage: 50, state: 'COLONIZING',
-      observation: '~50 %+, čisto. Jedini agar bukovače izvan hladnjaka.' }));
-    D.addEvent(db, S({ date: '2026-12-16', code: 'G1', action: 'CHECK', contamination: 'OK', coverage: 80, state: 'COLONIZING',
-      observation: '~80 % prorastao, još nije konsolidirano.' }));
-    D.addEvent(db, S({ date: '2026-12-16', codes: ['G2', 'G3'], action: 'CHECK', contamination: 'OK', state: 'COLONIZING' }));
-    D.addEvent(db, S({ date: '2026-12-16', code: 'M1', action: 'CHECK', contamination: 'OK', state: 'COLONIZING', observation: 'prve dlačice na dan 7' }));
-    D.addEvent(db, S({ date: '2026-12-16', code: 'M2', action: 'CHECK', contamination: 'OK', state: 'COLONIZING', observation: 'raste dobro' }));
-    D.addEvent(db, S({ date: '2026-12-16', code: 'U4', action: 'CHECK', contamination: 'OK', state: 'COLONIZING', observation: 'snažno, u komadima' }));
-
-    /* ---------------- notes from the snapshot */
-    D.editContainer(db, 'G1', { notes: '278 g suhih kokica, staklenka 720 ml.' });
-    D.editContainer(db, 'G3', { notes: 'Cijela ploča C2 kao inokulum.' });
-    D.editContainer(db, 'M1', { notes: 'Metoda vrha šprice (core). Prve dlačice na dan 7.' });
-    D.editContainer(db, 'M2', { notes: 'Metoda vrha šprice (core).' });
-    D.editContainer(db, 'U4', { notes: 'Klon skalpelom u PP čaši 120 ml.' });
-    // unknown fridge date: keep it off the label until it is set
-    D.editContainer(db, 'C1', { stored_at: null });
+    // 14.12. shakes
+    note('G2', '2026-12-14', 'Protreseno.');
+    note('G3', '2026-12-14', 'Protreseno.');
+    // 16.12. the round before the snapshot
+    for (const c of ['U7', 'U8', 'U9']) status(c, '2026-12-16', 'contaminated', { contam: 'BAC', note: 'Sjaj na rubu.' });
+    for (const c of ['U10', 'U11', 'U12']) note(c, '2026-12-16', 'Čisto, dan 3.');
+    note('C3', '2026-12-16', '~50 %+, čisto.');
+    note('G1', '2026-12-16', '~80 % prorastao, još nije konsolidirano.');
+    note('G2', '2026-12-16', 'Čisto.');
+    note('G3', '2026-12-16', 'Čisto.');
+    note('M1', '2026-12-16', 'Prve dlačice na dan 7.');
+    note('M2', '2026-12-16', 'Raste dobro.');
+    note('U4', '2026-12-16', 'Snažno, u komadima.');
 
     return {
-      containers: q(db, 'SELECT COUNT(*) n FROM container').get().n,
-      alive: q(db, 'SELECT COUNT(*) n FROM container WHERE retired_at IS NULL').get().n,
-      events: q(db, 'SELECT COUNT(*) n FROM event').get().n,
-      runs: q(db, 'SELECT COUNT(*) n FROM sterilization_run').get().n,
+      items: q(db, 'SELECT COUNT(*) n FROM item').get().n,
+      active: q(db, "SELECT COUNT(*) n FROM item WHERE status NOT IN ('used', 'gifted', 'contaminated', 'failed')").get().n,
+      activity: q(db, 'SELECT COUNT(*) n FROM activity').get().n,
+      strains: q(db, 'SELECT COUNT(*) n FROM strain').get().n,
+      supplies: q(db, 'SELECT COUNT(*) n FROM supply').get().n,
+      recipes: q(db, 'SELECT COUNT(*) n FROM recipe').get().n,
       assumptions: ASSUMPTIONS,
     };
-  }));
+  });
 }
 
 module.exports = { seed, ASSUMPTIONS };

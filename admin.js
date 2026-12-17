@@ -4,7 +4,7 @@
  *
  *   node admin.js passwd [--ask]          set the password (generated, or typed with --ask); logs out every device
  *   node admin.js logout                  end all sessions (lost phone)
- *   node admin.js seed                    load the 17.12.2026 lab state into an EMPTY database
+ *   node admin.js seed                    load the 17.12.2026 lab (handoff) into an EMPTY database
  *   node admin.js status                  counts, schema version, sessions, data folder size
  *   node admin.js backup [dir] [--keep=N] consistent zip (spora.db + photos) into dir (default ./backups), keep the newest N
  *   node admin.js restore <file.zip> [--force]   restore a backup into DATA_DIR (empty, or --force keeps the old one aside)
@@ -146,10 +146,10 @@ function restore(file) {
   } finally { entries.close(); }
   if (!sawDb) die('The archive has no spora.db - not a Spora backup?');
   const db = DB.open(CFG.dataDir);
-  const c = db.prepare('SELECT COUNT(*) n FROM container').get().n;
-  const e = db.prepare('SELECT COUNT(*) n FROM event').get().n;
+  const c = db.prepare('SELECT COUNT(*) n FROM item').get().n;
+  const e = db.prepare('SELECT COUNT(*) n FROM activity').get().n;
   const p = db.prepare('SELECT COUNT(*) n FROM photo').get().n;
-  console.log(`Restored ${n} files into ${CFG.dataDir}: ${c} containers, ${e} events, ${p} photos (schema v${DB.schemaVersion(db)}).`);
+  console.log(`Restored ${n} files into ${CFG.dataDir}: ${c} items, ${e} log entries, ${p} photos (schema v${DB.schemaVersion(db)}).`);
 }
 
 async function main() {
@@ -182,8 +182,8 @@ async function main() {
     case 'seed': {
       const db = DB.open(CFG.dataDir);
       const r = require('./seed').seed(db);
-      console.log(`Seeded: ${r.containers} containers (${r.alive} alive), ${r.events} events, ${r.runs} runs.`);
-      console.log('\nAssumptions to check against your tracker (marked "[seed]" in the app):');
+      console.log(`Seeded: ${r.items} items (${r.active} on the shelf), ${r.activity} log entries, ${r.strains} strains, ${r.supplies} supplies, ${r.recipes} recipes.`);
+      console.log('\nAssumptions to check against your tracker:');
       for (const a of r.assumptions) console.log(`  - ${a}`);
       return;
     }
@@ -194,12 +194,12 @@ async function main() {
       console.log(`schema version  ${DB.schemaVersion(db)}`);
       console.log(`password set    ${one('SELECT COUNT(*) n FROM auth') ? 'yes' : 'NO - node admin.js passwd'}`);
       console.log(`sessions        ${one('SELECT COUNT(*) n FROM session')}`);
-      console.log(`containers      ${one('SELECT COUNT(*) n FROM container WHERE deleted_at IS NULL')} (${one('SELECT COUNT(*) n FROM container WHERE retired_at IS NULL AND deleted_at IS NULL')} alive)`);
-      console.log(`events          ${one('SELECT COUNT(*) n FROM event')}`);
-      console.log(`photos          ${one('SELECT COUNT(*) n FROM photo WHERE voided_at IS NULL')}`);
-      console.log(`runs            ${one('SELECT COUNT(*) n FROM sterilization_run WHERE deleted_at IS NULL')}`);
-      const drift = db.prepare('SELECT * FROM v_state_drift').all();
-      console.log(`state drift     ${drift.length ? drift.map((d) => `${d.code}: ${d.container_state} vs ${d.last_event_state}`).join(', ') : 'none'}`);
+      console.log(`items           ${one('SELECT COUNT(*) n FROM item WHERE deleted_at IS NULL')} (${one("SELECT COUNT(*) n FROM item WHERE deleted_at IS NULL AND status NOT IN ('used', 'gifted', 'contaminated', 'failed')")} on the shelf)`);
+      console.log(`log entries     ${one('SELECT COUNT(*) n FROM activity')}`);
+      console.log(`photos          ${one('SELECT COUNT(*) n FROM photo WHERE hidden_at IS NULL')}`);
+      console.log(`strains         ${one('SELECT COUNT(*) n FROM strain WHERE deleted_at IS NULL')}`);
+      console.log(`supplies        ${one('SELECT COUNT(*) n FROM supply WHERE deleted_at IS NULL')}`);
+      console.log(`recipes         ${one('SELECT COUNT(*) n FROM recipe WHERE deleted_at IS NULL')}`);
       return;
     }
     case 'backup': {

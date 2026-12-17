@@ -6,3 +6,5 @@ node_modules/
 *.log
 .DS_Store
 .claude/
+data-v1/
+data-dev-v1/

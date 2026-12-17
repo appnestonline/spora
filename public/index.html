@@ -54,14 +54,27 @@
   </form>
 </main>
 
-<main id="app" class="app" hidden></main>
+<div id="shell" class="shell" hidden>
+  <nav id="snav" class="snav" aria-label="Spora">
+    <a href="/" data-link data-nav="shelf" data-ico="shelf"><span data-i18n="navShelf">Moja polica</span></a>
+    <a href="/planner" data-link data-nav="planner" data-ico="planner"><span data-i18n="navPlanner">Planer</span></a>
+    <a href="/strains" data-link data-nav="strains" data-ico="strain"><span data-i18n="navStrains">Sojevi</span></a>
+    <a href="/inventory" data-link data-nav="inventory" data-ico="inventory"><span data-i18n="navInventory">Zalihe</span></a>
+    <a href="/locations" data-link data-nav="locations" data-ico="location"><span data-i18n="navLocations">Lokacije</span></a>
+    <a href="/analytics" data-link data-nav="analytics" data-ico="analytics"><span data-i18n="navAnalytics">Analitika</span></a>
+    <a href="/labels" data-link data-nav="labels" data-ico="label"><span data-i18n="navLabels">Naljepnice</span></a>
+    <a href="/scan" data-link data-nav="scan" data-ico="scan"><span data-i18n="navScan">Skeniraj</span></a>
+    <a href="/settings" data-link data-nav="settings" data-ico="gear" class="snav-end"><span data-i18n="navSettings">Postavke</span></a>
+  </nav>
+  <main id="app" class="app"></main>
+</div>
 
 <nav id="bnav" class="bnav" hidden>
-  <a href="/" data-link data-nav="today"><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path d="M4 6h16v14H4zM4 10h16M8 3.5V7M16 3.5V7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span data-i18n="navToday">Danas</span></a>
-  <a href="/cultures" data-link data-nav="cultures"><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span data-i18n="navCultures">Kulture</span></a>
-  <a href="/scan" data-link data-nav="scan" class="bnav-scan"><svg viewBox="0 0 24 24" width="28" height="28" aria-hidden="true"><path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3M7 12h10" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg><span data-i18n="navScan">Skeniraj</span></a>
-  <a href="/labels" data-link data-nav="labels"><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path d="M3 7.5 7.5 3H20a1 1 0 0 1 1 1v12.5L16.5 21H4a1 1 0 0 1-1-1zM8 9h8M8 13h5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span data-i18n="navLabels">Naljepnice</span></a>
-  <a href="/more" data-link data-nav="more"><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path d="M5 12h.01M12 12h.01M19 12h.01" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg><span data-i18n="navMore">Više</span></a>
+  <a href="/" data-link data-nav="shelf" data-ico="shelf"><span data-i18n="navShelfShort">Polica</span></a>
+  <a href="/planner" data-link data-nav="planner" data-ico="planner"><span data-i18n="navPlanner">Planer</span></a>
+  <a href="/scan" data-link data-nav="scan" data-ico="scan" class="bnav-scan"><span data-i18n="navScan">Skeniraj</span></a>
+  <a href="/inventory" data-link data-nav="inventory" data-ico="inventory"><span data-i18n="navInventory">Zalihe</span></a>
+  <a href="/more" data-link data-nav="more strains locations analytics labels settings" data-ico="more"><span data-i18n="navMore">Više</span></a>
 </nav>
 
 <div id="toast" class="toast" role="status" hidden></div>

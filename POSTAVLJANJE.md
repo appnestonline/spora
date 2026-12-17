@@ -16,6 +16,9 @@ mobitel ──HTTPS──► Caddy ─► Spora (Node, 127.0.0.1:3010)        �
 | Poddomena | `spora.appnest.online` (wildcard DNS već pokazuje na VPS) |
 | Node | **22.13 ili noviji** (Spora koristi ugrađeni `node:sqlite`). Provjera: `node --version` |
 
+> **Već si klonirao prvu verziju na VPS?** Napravi korake 1 (novi commit) i onda samo
+> [Nadogradnja s v1 na v2](#nadogradnja-s-v1-na-v2) na dnu. Inače kreni redom od 0.
+
 ---
 
 ## 0. Node na VPS-u
@@ -35,14 +38,14 @@ Napravi **privatni** repozitorij `appnestonline/spora` na GitHubu, prazan, bez R
 
 ```powershell
 cd C:\Users\ikordic\Desktop\side_projects\spora
-git add .
-git commit -m "Spora: prva verzija (faza 1)"
-git branch -M main
-git remote add origin git@github.com:appnestonline/spora.git
-git push -u origin main
+git add -A
+git commit -m "Spora v2: polica, sojevi, zalihe, lokacije, analitika"
+git push
 ```
 
-`data/`, `data-dev/`, `backups/` i `spora.env` su u `.gitignore`, pa na GitHub ne ide ništa osobno ni tajno.
+(Prvi put, dok repozitorij još nije povezan: `git branch -M main`, `git remote add origin git@github.com:appnestonline/spora.git`, `git push -u origin main`.)
+
+`data/`, `data-dev/`, `data-v1/`, `backups/` i `spora.env` su u `.gitignore`, pa na GitHub ne ide ništa osobno ni tajno.
 
 ---
 
@@ -50,12 +53,14 @@ git push -u origin main
 
 ### 2a. Kloniranje
 
-Kao za Klimu. Ako deploy korisnik koristi **deploy key**, GitHub ne dopušta isti ključ na dva repozitorija:
+Kao za Klimu. Ako deploy korisnik koristi **deploy key**, GitHub ne dopušta isti ključ na dva repozitorija,
+pa Spora dobiva svoj. Tri koraka, **ne lijepi ih zajedno** (drugi se radi u pregledniku):
+
+**1) Ključ i SSH alias** (kao `deploy`):
 
 ```bash
 sudo -iu deploy
 ssh-keygen -t ed25519 -f ~/.ssh/spora_deploy -N "" -C "deploy@appnest spora"
-cat ~/.ssh/spora_deploy.pub     # GitHub → spora → Settings → Deploy keys → Add (bez write)
 cat >> ~/.ssh/config <<'EOF'
 Host github-spora
   HostName github.com
@@ -63,8 +68,28 @@ Host github-spora
   IdentityFile ~/.ssh/spora_deploy
   IdentitiesOnly yes
 EOF
+cat ~/.ssh/spora_deploy.pub
+```
+
+**2) Na GitHubu:** <https://github.com/appnestonline/spora/settings/keys> → **Add deploy key** → zalijepi cijeli
+redak koji je ispisao zadnji `cat` (`ssh-ed25519 AAAA… deploy@appnest spora`), naslov npr. `vps`,
+**Allow write access** ostavi isključeno → Add key.
+
+**3) Provjera pa kloniranje:**
+
+```bash
+ssh -T github-spora
+# očekivano: Hi appnestonline/spora! You've successfully authenticated, but GitHub does not provide shell access.
 git clone github-spora:appnestonline/spora.git ~/apps/spora
 ```
+
+Ako `ssh -T` javi `Permission denied (publickey)`:
+
+| Provjera | Što znači |
+|---|---|
+| `ls -l ~/.ssh/spora_deploy*` javlja *No such file* | ključ je napravljen pod drugim korisnikom (prije `sudo -iu deploy`) → ponovi korak 1 kao `deploy` |
+| `ssh -vT github-spora 2>&1 \| grep -i unprotected` nešto ispiše | preširoka prava → `chmod 600 ~/.ssh/spora_deploy` |
+| `ssh-keygen -lf ~/.ssh/spora_deploy.pub` ne odgovara otisku (SHA256:…) na GitHub stranici iz koraka 2 | na GitHubu je drugi ključ ili nijedan → ponovi korak 2 |
 
 ### 2b. Testovi, lozinka, početno stanje (još uvijek kao `deploy`)
 
@@ -73,13 +98,13 @@ cd ~/apps/spora
 mkdir -m 700 data backups
 node test.js                    # mora završiti s "0 failed" (vrti se na privremenoj bazi, ne dira data/)
 node admin.js passwd --ask      # upiši svoju lozinku (min. 10 znakova)
-node admin.js seed              # stanje laboratorija na 17.12.2026. (samo u praznu bazu; preskoči ako želiš krenuti od nule)
+node admin.js seed              # ono što imaš prema handoffu: sojevi, lokacije, zalihe, recepti, stavke (samo u praznu bazu)
 node admin.js status
 exit
 ```
 
-`spora.env` nije potreban. Sve što se tiče uzgoja (obilazak, upozorenja, ciljevi sterilizacije, arak
-naljepnica, adresa u QR kodu) mijenja se u aplikaciji pod *Više → Postavke*.
+`spora.env` nije potreban. Tipovi stavki, arak naljepnica, adresa u QR kodu i veličina fotografija
+mijenjaju se u aplikaciji pod *Postavke*.
 
 ### 2c. systemd servis i noćna kopija
 
@@ -115,11 +140,11 @@ sudo systemctl reload caddy
 1. Otvori `https://spora.appnest.online` i prijavi se. Neka upravitelj lozinki zapamti lozinku.
 2. **Android (Brave/Chrome):** izbornik ⋮ → *Dodaj na početni zaslon*. **iPhone (Safari):** Dijeli → *Dodaj na početni zaslon*.
 3. Prijava vrijedi dok aplikaciju otvoriš barem jednom u pola godine (najdulje 400 dana, onda se ponovno prijaviš).
-4. Naljepnice: *Naljepnice → Arak naljepnica*. Odaberi svoj arak ili upiši mjere, ispiši **probni arak** na
+4. Naljepnice: *Postavke → Postavke arka*. Odaberi svoj arak ili upiši mjere, ispiši **probni arak** na
    običan papir, stavi ga preko araka naljepnica prema svjetlu i ispravi pomak (gore/lijevo) ako treba.
    U dijalogu ispisa uvijek: margine *Ništa*, mjerilo *100 %*, bez zaglavlja i podnožja.
-5. Skeniranje: kamera mobitela otvara QR s naljepnice ravno na stranicu posude. Na Androidu ekran *Skeniraj*
-   čita QR i u aplikaciji (Chrome), na iPhoneu koristi kameru ili upiši kod.
+5. Skeniranje: kamera mobitela otvara QR s naljepnice ravno na stranicu stavke (ili lokacije). Na Androidu
+   ekran *Skeniraj* čita QR i u aplikaciji (Chrome), na iPhoneu koristi kameru ili upiši kod.
 
 ---
 
@@ -128,11 +153,11 @@ sudo systemctl reload caddy
 | Što | Kako (na VPS-u) |
 |---|---|
 | Ažuriranje | `sudo -iu deploy` → `cd ~/apps/spora && git pull && node test.js` → `exit` → `sudo systemctl restart spora` |
-| Kopija odmah | `sudo systemctl start spora-backup` ili u aplikaciji *Više → Podaci i kopija* |
+| Kopija odmah | `sudo systemctl start spora-backup` ili u aplikaciji *Postavke → Izvoz i sigurnosna kopija* |
 | Kopiju na laptop | s Windowsa: `scp deploy@178.238.233.181:apps/spora/backups/spora-backup-*.zip .` |
 | Vraćanje kopije | `sudo systemctl stop spora` → `sudo -u deploy bash -c 'cd ~/apps/spora && node admin.js restore backups/spora-backup-....zip --force'` → `sudo systemctl start spora` (stara mapa ostaje kao `data.before-restore-…`) |
 | Izgubljen mobitel | `sudo -u deploy bash -c 'cd ~/apps/spora && node admin.js logout'` (odjavi sve uređaje), po potrebi i `passwd --ask` |
-| Upit u bazu | `sudo -u deploy bash -c 'cd ~/apps/spora && node admin.js sql "SELECT code, state FROM container"'` (samo čitanje) |
+| Upit u bazu | `sudo -u deploy bash -c 'cd ~/apps/spora && node admin.js sql "SELECT code, status FROM item"'` (samo čitanje) |
 | Zapisi servisa | `journalctl -u spora -f` |
 
 Promjene samo u `public/` (izgled) ne traže restart. Aplikacija se uvijek prvo traži s mreže, pa mobitel
@@ -145,6 +170,7 @@ novu verziju dobije čim ima signala; spremljena kopija služi samo kad mreže n
 | Simptom | Provjeri |
 |---|---|
 | Servis se ne diže, u zapisu *Spora needs Node.js 22.13 or newer* | Node je prestar, vidi 0. |
+| Servis se ne diže, u zapisu *This data folder holds Spora v1 data* | Vidi [Nadogradnja s v1 na v2](#nadogradnja-s-v1-na-v2). |
 | Servis se ne diže (EACCES/EROFS) | `sudo chown -R deploy:deploy /home/deploy/apps/spora/data /home/deploy/apps/spora/backups`; `ReadWritePaths` mora pokazivati na `data` (i `backups` za kopiju). |
 | `systemctl reload caddy` ne uspije, a `validate` kaže *Valid* | Ako piše *permission denied* za `/var/log/caddy/spora.log`: `sudo chown caddy:caddy /var/log/caddy/spora.log`, pa ponovi reload. |
 | Stranica: 502 Bad Gateway | `systemctl status spora`, `journalctl -u spora -n 50` |
@@ -160,4 +186,32 @@ novu verziju dobije čim ima signala; spremljena kopija služi samo kad mreže n
 - Jedna lozinka (scrypt), sesija u `__Host-` kolačiću (HttpOnly, Secure, SameSite=Strict); na disku je samo SHA-256 tokena.
 - Zaštita od CSRF-a (provjera izvora na svakom pisanju), ograničenje pokušaja prijave, stroga CSP pravila, bez vanjskih skripti, fontova i servisa.
 - Fotografije se smanjuju na mobitelu prije slanja; time se brišu i EXIF/GPS podaci.
-- Baza ne dopušta brisanje povijesti (okidači odbijaju `DELETE`), a svaka izmjena ide u `audit_log`.
+- Baza ne dopušta brisanje (okidači odbijaju `DELETE`); dnevnik aktivnosti i promjene zaliha se ne mogu ni mijenjati.
+  „Brisanje" u aplikaciji znači *u smeće*, odakle se sve može vratiti.
+
+---
+
+## Nadogradnja s v1 na v2
+
+Druga verzija ima novu, jednostavniju bazu. Stara baza se **ne pretvara**: ostaje sa strane, a nova se
+puni iz handoffa (`seed`). Ako je stari servis pokrenut sa starom bazom, novi kod se namjerno ne diže
+dok ovo ne napraviš (u zapisu: *This data folder holds Spora v1 data*).
+
+```bash
+sudo systemctl stop spora                 # ako je pokrenut (inače javi da nije - u redu)
+sudo -iu deploy
+cd ~/apps/spora
+git pull
+[ -d data ] && mv data data-v1            # stara baza ostaje u data-v1/ (ne briše se)
+mkdir -m 700 -p data backups
+node test.js                              # mora završiti s "0 failed"
+node admin.js passwd --ask                # lozinka (može ista kao prije)
+node admin.js seed                        # sojevi, lokacije, zalihe, recepti, 21 stavka (11 na polici)
+node admin.js status
+exit
+sudo systemctl start spora                # ili: sudo systemctl enable --now spora (ako još nije bio uključen)
+systemctl status spora                    # active (running)
+```
+
+Ako servis još nikad nije bio postavljen, nastavi s koracima 2c i 2d. Kad se uvjeriš da v2 radi,
+`data-v1/` možeš i sam obrisati - aplikacija to nikad ne radi umjesto tebe.

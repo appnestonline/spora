@@ -1,42 +1,36 @@
-/* Spora - labels: out-of-date queue, start position on a part-used sheet, mm-exact A4 sheets, print, history. */
+/* Spora - labels: what goes on a jar, mm-exact A4 sheets, start position on a part-used sheet, print. */
 
-import { h, icon, link, $, api, route, go, S, store, toast, fail, buzz, confirmSheet, input, symEl, typeName, t } from './ui.js';
+import { h, icon, link, $, api, post, route, go, S, store, toast, fail, buzz, confirmSheet, head, searchBox, symEl, typeIcon, isFinished, t, enc } from './ui.js';
 import { encode, svgPath } from './qr.js';
 
 const MM = 96 / 25.4;           // CSS px per mm
 const PT = 25.4 / 72;           // mm per pt
 const FONT = 'Arial, "Helvetica Neue", Helvetica, sans-serif';
-const enc = encodeURIComponent;
 
-/* ---------------------------------------------------------------- template rendering (same rules as the server) */
+/* ---------------------------------------------------------------- label text (always Croatian: labels live on jars in the house) */
 
-const DATE_VARS = new Set(['date', 'inoc', 'ster', 'prep', 'stored', 'check', 'until']);
-export function fmtLabelDate(s, short) {
+export function fmtLabelDate(s) {
   const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(s || '');
-  if (!m) return '';
-  return short ? `${m[3]}.${m[2]}.` : `${m[3]}.${m[2]}.${m[1]}.`;
+  return m ? `${m[3]}.${m[2]}.${m[1]}.` : '';
 }
-export function renderLine(tpl, vars) {
-  if (!tpl) return '';
-  return tpl.split(/\s*·\s*/).map((seg) => {
-    let empty = false;
-    const out = seg.replace(/\{([a-z]+)(?::([a-z]+))?\}/g, (m, k, fmt) => {
-      if (!(k in vars)) return m;
-      let v = vars[k];
-      if (v && DATE_VARS.has(k)) v = fmtLabelDate(v, fmt === 'short');
-      if (!v) empty = true;
-      return v;
-    });
-    return empty ? '' : out.trim();
-  }).filter(Boolean).join(' · ');
+
+// line 1: G4 · PO · P3 · ←G2     line 2: 20.12.2026. · Zrno (❄ when stored)
+export function labelLines(it) {
+  const l1 = [it.code, it.strain_abbr, it.generation !== null && it.generation !== undefined && it.strain_abbr ? `P${it.generation}` : null,
+    it.parent_code ? `←${it.parent_code}` : null].filter(Boolean).join(' · ');
+  const l2 = [fmtLabelDate(it.started_on), it.type_name_hr, it.status === 'stored' ? '❄' : null].filter(Boolean).join(' · ');
+  return [l1, l2];
 }
 
 /* ---------------------------------------------------------------- one label */
 
 export function qrBase() { return (S.boot.settings.publicUrl || location.origin).replace(/\/+$/, ''); }
 
-function qrSvg(code, sizeMm) {
-  const qr = encode(`${qrBase()}/c/${enc(code)}`, { ecc: 'M' });
+export const itemUrl = (code) => `${qrBase()}/c/${enc(code)}`;
+export const locationUrl = (id) => `${qrBase()}/l/${id}`;
+
+function qrSvg(text, sizeMm) {
+  const qr = encode(text, { ecc: 'M' });
   const { d, view } = svgPath(qr, 2);
   return h('svg:svg', { viewBox: `0 0 ${view} ${view}`, width: `${sizeMm}mm`, height: `${sizeMm}mm`, class: 'lbl-qr', 'shape-rendering': 'crispEdges', 'aria-hidden': 'true' },
     h('svg:rect', { width: view, height: view, fill: '#fff' }),
@@ -66,7 +60,8 @@ function layout(lines, g) {
   return { qr, textW, sizes: sizes.map((s) => Math.max(4.5, s * k)), gap: gap * k };
 }
 
-export function labelNode(code, lines, g = S.boot.settings.labelSheet, { outline = g.outline, pos = null } = {}) {
+// qr: the full text in the code (an item or location URL)
+export function labelNode(qr, lines, g = S.boot.settings.labelSheet, { outline = g.outline, pos = null } = {}) {
   const L = layout(lines, g);
   const el = h('div', { class: `lbl ${outline ? 'lbl-outline' : ''}` });
   Object.assign(el.style, { width: `${g.labelW}mm`, height: `${g.labelH}mm`, padding: `${g.padding}mm`, gap: '2mm', fontFamily: FONT });
@@ -77,16 +72,16 @@ export function labelNode(code, lines, g = S.boot.settings.labelSheet, { outline
     s.style.fontSize = `${L.sizes[i].toFixed(2)}pt`;
     text.append(s);
   });
-  el.append(qrSvg(code, L.qr), text);
+  el.append(qrSvg(qr, L.qr), text);
   if (pos !== null) el.dataset.pos = String(pos);
   return el;
 }
 
 // on-screen preview of one label at a comfortable size
-export function labelPreview(code, lines, widthPx = Math.min(320, window.innerWidth - 64)) {
+export function labelPreview(qr, lines, widthPx = Math.min(320, window.innerWidth - 64)) {
   const g = S.boot.settings.labelSheet;
   const k = widthPx / (g.labelW * MM);
-  const inner = labelNode(code, lines, g, { outline: false });
+  const inner = labelNode(qr, lines, g, { outline: false });
   inner.style.transform = `scale(${k})`;
   inner.style.transformOrigin = '0 0';
   const box = h('div', { class: 'lbl-preview' }, inner);
@@ -98,7 +93,7 @@ export function labelPreview(code, lines, widthPx = Math.min(320, window.innerWi
 
 const perSheet = (g) => g.cols * g.rows;
 
-// items: [{code, lines}] placed from start (1-based) in reading order; returns page nodes in mm
+// items: [{qr, lines}] placed from start (1-based) in reading order; returns page nodes in mm
 export function sheetPages(items, start, g = S.boot.settings.labelSheet, { test = false } = {}) {
   const pages = [];
   const n = perSheet(g);
@@ -121,9 +116,9 @@ export function sheetPages(items, start, g = S.boot.settings.labelSheet, { test 
         h('span', { class: 'lbl-test-n', text: String(slot + 1) }),
         h('span', { class: 'lbl-test-dim', text: `${g.labelW}×${g.labelH}` }));
       Object.assign(node.style, { width: `${g.labelW}mm`, height: `${g.labelH}mm` });
-      if (i === 0) node.append(qrSvg('TEST', Math.min(g.qrMm, g.labelH - 2 * g.padding)));
+      if (i === 0) node.append(qrSvg(itemUrl('TEST'), Math.min(g.qrMm, g.labelH - 2 * g.padding)));
     } else {
-      node = labelNode(items[i].code, items[i].lines, g, { pos: slot + 1 });
+      node = labelNode(items[i].qr, items[i].lines, g, { pos: slot + 1 });
     }
     Object.assign(node.style, { position: 'absolute', left: `${g.marginLeft + col * (g.labelW + g.gapX)}mm`, top: `${g.marginTop + row * (g.labelH + g.gapY)}mm` });
     page.append(node);
@@ -200,112 +195,93 @@ function startGrid(g, start, count, onPick) {
   return grid;
 }
 
+const byCode = (a, b) => a.code.localeCompare(b.code, 'en', { numeric: true });
+
+// ?codes=G4,G5 preselects those; ?loc=3 prints a label for a location; otherwise items never labelled are preselected
 route('/labels', async (p, qs) => {
   const g = S.boot.settings.labelSheet;
-  const add = (qs.get('add') || '').toUpperCase();
-  const q = (await api('/api/labels/queue')).queue;
-  const items = new Map(q.map((x) => [x.code, x]));
-  const selected = new Set(add ? [] : q.map((x) => x.code));
-  if (add && !items.has(add)) {
-    try { const r = await api('/api/labels/render', { method: 'POST', body: { codes: [add] } }); items.set(add, { ...r.labels[0], extra: true }); } catch (e) { fail(e); }
-  }
-  if (add && items.has(add)) selected.add(add);
+  const locId = Number(qs.get('loc')) || null;
+  const pre = (qs.get('codes') || '').split(',').map((x) => x.trim().toUpperCase()).filter(Boolean);
+  const all = (await api('/api/items?scope=all')).items;
+  const loc = locId ? S.boot.locations.find((l) => l.id === locId) : null;
+  // the list offers every item still on the shelf, plus any finished one asked for by code
+  const offered = all.filter((it) => !isFinished(it.status) || pre.includes(it.code)).sort(byCode);
+  const selected = new Set(loc ? [] : pre.length ? pre : offered.filter((it) => !it.labelled_at).map((it) => it.code));
   let start = Math.min(perSheet(g), Math.max(1, Number(store.get('labelStart')) || 1));
+  let q = '';
 
-  const root = h('div', { class: 'view' });
   const listBox = h('div', { class: 'list' });
   const gridBox = h('div');
   const previewBox = h('div');
   const countEl = h('p', { class: 'muted small' });
   const printBtn = h('button', { type: 'button', class: 'btn btn-primary btn-lg btn-block' }, icon('print', 20), t('printLabels'));
-  const markBtn = h('button', { type: 'button', class: 'btn btn-ghost btn-block', text: t('markPrinted') });
 
-  const ordered = () => [...items.values()].filter((x) => selected.has(x.code))
-    .sort((a, b) => a.code.localeCompare(b.code, 'en', { numeric: true }));
+  const chosen = () => (loc
+    ? [{ qr: locationUrl(loc.id), lines: [loc.name, loc.code || t('location')] }]
+    : offered.filter((it) => selected.has(it.code)).map((it) => ({ code: it.code, qr: itemUrl(it.code), lines: labelLines(it) })));
 
-  function paint() {
-    const sel = ordered();
-    listBox.replaceChildren(...(items.size ? [...items.values()].sort((a, b) => a.code.localeCompare(b.code, 'en', { numeric: true })).map((x) => {
-      const on = selected.has(x.code);
+  function paintList() {
+    const rows = offered.filter((it) => !q || [it.code, it.strain_abbr, it.strain_name, it.tags].filter(Boolean).join(' ').toLowerCase().includes(q.toLowerCase()));
+    listBox.replaceChildren(...(rows.length ? rows.map((it) => {
+      const on = selected.has(it.code);
+      const [l1, l2] = labelLines(it);
       return h('button', {
         type: 'button', class: `q-item ${on ? 'on' : ''}`, 'aria-pressed': on ? 'true' : 'false',
-        onclick: () => { if (on) selected.delete(x.code); else selected.add(x.code); buzz(6); paint(); },
+        onclick: () => { if (on) selected.delete(it.code); else selected.add(it.code); buzz(6); paint(); },
       },
       h('span', { class: 'q-check', text: on ? '✓' : '' }),
+      h('span', { class: 'q-ico' }, typeIcon(it.type_icon, 20)),
       h('span', { class: 'q-main' },
-        h('span', { class: 'q-code' }, symEl(x), h('strong', { text: x.code }), h('span', { class: 'muted small', text: ` ${typeName(x.type)}` })),
-        h('span', { class: 'q-lines', text: x.lines.join('\n') }),
-        x.printed_text ? h('span', { class: 'q-old', text: x.printed_text }) : null,
-        h('span', { class: 'muted small', text: x.extra ? t('reprint') : x.printed_version ? t('labelChangedShort', x.printed_version) : t('labelNeverShort') })));
-    }) : [h('p', { class: 'muted pad', text: t('queueEmpty') })]));
+        h('span', { class: 'q-lines', text: `${l1}\n${l2}` }),
+        h('span', { class: 'muted small' }, symEl(it.status), ' ', it.labelled_at ? t('labelledOn', it.labelled_at.slice(8, 10) + '.' + it.labelled_at.slice(5, 7) + '.') : t('neverLabelled'))));
+    }) : [h('p', { class: 'muted pad', text: t('noMatch') })]));
+  }
+
+  function paint() {
+    const sel = chosen();
+    if (!loc) paintList();
     const n = perSheet(g);
     const sheets = sel.length ? Math.ceil((start - 1 + sel.length) / n) : 0;
     countEl.textContent = sel.length ? t('labelsCount', sel.length, sheets, start) : t('labelsNone');
     gridBox.replaceChildren(startGrid(g, start, sel.length, (i) => { start = i; store.set('labelStart', String(i)); paint(); }));
     previewBox.replaceChildren(sel.length ? sheetPreview(sheetPages(sel, start, g), g) : h('span'));
     printBtn.disabled = !sel.length;
-    markBtn.disabled = !sel.length;
-  }
-
-  async function record(sel, markedOnly) {
-    const n = perSheet(g);
-    const positions = sel.map((x, i) => ((start - 1 + i) % n) + 1);
-    const r = await api('/api/labels/printed', { method: 'POST', body: { codes: sel.map((x) => x.code), positions, markedOnly, origin: location.origin } });
-    // next free position on the part-used sheet
-    const next = ((start - 1 + sel.length) % n) + 1;
-    store.set('labelStart', String(next));
-    toast(t('printsRecorded', r.count));
-    go('/labels', { replace: true });
   }
 
   printBtn.addEventListener('click', async () => {
-    const sel = ordered();
+    const sel = chosen();
     if (!sel.length) return;
     await printPages(sheetPages(sel, start, g), g);
     const ok = await confirmSheet(t('printedQ'), [t('printedQNote', sel.length)], t('printedYes'));
-    if (ok) { try { await record(sel, false); } catch (e) { fail(e); } }
-  });
-  markBtn.addEventListener('click', async () => {
-    const sel = ordered();
-    if (!sel.length) return;
-    const ok = await confirmSheet(t('markPrinted'), [t('markPrintedNote', sel.length)], t('markPrinted'));
-    if (ok) { try { await record(sel, true); } catch (e) { fail(e); } }
+    if (!ok) return;
+    const n = perSheet(g);
+    store.set('labelStart', String(((start - 1 + sel.length) % n) + 1)); // next free spot on a part-used sheet
+    try {
+      if (!loc) await post('/api/labels/printed', { codes: sel.map((x) => x.code) });
+      toast(t('printsRecorded', sel.length));
+      go(loc ? `/l/${loc.id}` : '/labels', { replace: true });
+    } catch (e) { fail(e); }
   });
 
-  const addIn = input({ type: 'text', maxlength: 12, autocapitalize: 'characters', placeholder: 'C1', class: 'inp' });
-  const addForm = h('form', {
-    class: 'row-2', onsubmit: async (e) => {
-      e.preventDefault();
-      const cc = addIn.value.trim().toUpperCase();
-      if (!cc) return;
-      try {
-        if (!items.has(cc)) {
-          const r = await api('/api/labels/render', { method: 'POST', body: { codes: [cc] } });
-          items.set(cc, { ...r.labels[0], extra: true, type: (r.labels[0] || {}).type });
-        }
-        selected.add(cc);
-        addIn.value = '';
-        paint();
-      } catch (err) { fail(err); }
-    },
-  }, addIn, h('button', { type: 'submit', class: 'btn btn-ghost btn-lg', text: t('add') }));
-
-  root.append(
-    h('div', { class: 'view-head' }, h('h1', { text: t('navLabels') }),
-      h('div', { class: 'head-acts' }, link('/settings/sheet', { class: 'btn btn-ghost' }, icon('gear', 18), t('sheetSetup')))),
-    h('section', { class: 'sec' },
-      h('div', { class: 'sec-head' }, h('h2', { class: 'sec-title', text: t('queueTitle') }),
+  const root = h('div', { class: 'view' },
+    head(loc ? `${t('locationLabel')} · ${loc.name}` : t('navLabels'), {
+      backTo: loc ? `/l/${loc.id}` : null,
+      acts: [link('/settings/sheet', { class: 'btn btn-ghost' }, icon('gear', 18), t('sheetSetup'))],
+    }));
+  if (!loc) {
+    root.append(h('section', { class: 'sec' },
+      h('div', { class: 'sec-head' }, h('h2', { class: 'sec-title', text: t('pickItems') }),
         h('div', { class: 'row-wrap' },
-          h('button', { type: 'button', class: 'linkish', text: t('selectAll'), onclick: () => { items.forEach((x) => selected.add(x.code)); paint(); } }),
+          h('button', { type: 'button', class: 'linkish', text: t('selectUnlabelled'), onclick: () => { selected.clear(); offered.filter((it) => !it.labelled_at).forEach((it) => selected.add(it.code)); paint(); } }),
           h('button', { type: 'button', class: 'linkish', text: t('selectNone'), onclick: () => { selected.clear(); paint(); } }))),
-      listBox,
-      h('h3', { class: 'sub-title', text: t('reprintAny') }), addForm),
+      searchBox(t('filterCode'), '', (v) => { q = v; paintList(); }),
+      listBox));
+  }
+  root.append(
     h('section', { class: 'sec' }, h('h2', { class: 'sec-title', text: t('startPos') }), h('p', { class: 'muted small', text: t('startPosHint') }), gridBox, countEl),
     h('section', { class: 'sec' }, h('h2', { class: 'sec-title', text: t('sheetPreview') }), previewBox),
     h('div', { class: 'sticky-actions' }, printBtn),
-    markBtn,
     h('p', { class: 'muted small', text: t('printHint') }));
   paint();
   return root;
 }, { title: 'navLabels', nav: 'labels' });
-

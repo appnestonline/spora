@@ -1,213 +1,37 @@
-/* Spora - settings: code lists (generic editor driven by the server's field specs), label templates,
-   label sheet geometry with a test sheet, and every rule constant. Nothing is deleted: entries are hidden. */
+/* Spora - settings: label printing and the sheet, item types, trash, data and backup, about. */
 
-import { h, icon, link, api, route, refresh, S, toast, fail, sheet, field, input, select, numVal, t, lk, fmtNum, loadBoot, isoDate } from './ui.js';
-import { renderLine, labelPreview, sheetPages, sheetPreview, printTestSheet } from './labels.js';
-
-const LISTS = [
-  ['species', 'species'], ['strain', 'strains'], ['vessel_type', 'vessels'], ['lid_type', 'lids'], ['recipe', 'recipes'],
-  ['location', 'locations'], ['workspace', 'workspaces'], ['method', 'methods'], ['contamination', 'contamination'], ['action', 'actions'],
-];
-const listKey = Object.fromEntries(LISTS);
-const ENUM_PREFIX = { substrate_mode: 'sm_', origin: 'or_', produces_type: 'ty_', sterilization_load: 'ld_' };
-
-function head(backHref, backLabel, title) {
-  return h('div', { class: 'view-head' }, link(backHref, { class: 'back-link' }, icon('back', 20), backLabel), h('h1', { text: title }));
-}
+import {
+  h, icon, typeIcon, link, api, post, patch, route, go, refresh, S, toast, fail, confirmSheet, field, input, toggle,
+  head, numVal, t, lang, fmtDate, typeName, loadBoot, enc,
+} from './ui.js';
+import { sheetPages, sheetPreview, printTestSheet, itemUrl, labelLines } from './labels.js';
 
 /* ================================================================ index */
 
 route('/settings', async () => {
-  const row = (href, label, sub) => link(href, { class: 'more-row' }, h('span', { class: 'more-main' }, h('strong', { text: label }), sub ? h('span', { class: 'muted', text: sub }) : null), icon('next', 18));
   const B = S.boot;
+  const row = (href, ico, label, sub) => link(href, { class: 'more-row' }, icon(ico), h('span', { class: 'more-main' }, h('strong', { text: label }), sub ? h('span', { class: 'muted', text: sub }) : null), icon('next', 18));
+  const g = B.settings.labelSheet;
   return h('div', { class: 'view' },
-    head('/more', t('navMore'), t('settingsTitle')),
-    h('h2', { class: 'sec-title', text: t('setLists') }),
-    h('div', { class: 'list' }, ...LISTS.map(([name, key]) => row(`/settings/list/${name}`, t('ls_' + name), t('nEntries', (B[key] || []).length)))),
+    head(t('navSettings')),
     h('h2', { class: 'sec-title', text: t('setLabels') }),
     h('div', { class: 'list' },
-      row('/settings/templates', t('templatesTitle'), t('templatesSub')),
-      row('/settings/sheet', t('sheetSetup'), `${B.settings.labelSheet.labelW} × ${B.settings.labelSheet.labelH} mm · ${B.settings.labelSheet.cols * B.settings.labelSheet.rows}`)),
-    h('h2', { class: 'sec-title', text: t('setRules') }),
-    h('div', { class: 'list' }, row('/settings/rules', t('rulesTitle'), t('rulesSub'))));
-}, { title: 'settingsTitle', nav: 'more' });
-
-/* ================================================================ code lists */
-
-function rowLabel(name, r) {
-  const B = S.boot;
-  switch (name) {
-    case 'species': return [`${r.code} · ${r.latin_name}`, [lk(r, 'name'), t('sm_' + r.substrate_mode)].filter(Boolean).join(' · ')];
-    case 'strain': { const sp = B.species.find((x) => x.id === r.species_id); return [r.name, [sp && sp.code, t('or_' + r.origin), r.source_note].filter(Boolean).join(' · ')]; }
-    case 'vessel_type': return [r.name, [r.nominal_volume_ml ? `${fmtNum(r.nominal_volume_ml)} ml` : null, r.material, r.code_prefix ? `${t('lf_code_prefix')}: ${r.code_prefix}` : null].filter(Boolean).join(' · ')];
-    case 'lid_type': return [r.name, [r.has_port ? t('lf_has_port') : null, r.has_filter ? t('lf_has_filter') : null].filter(Boolean).join(' · ')];
-    case 'recipe': return [r.name, [`${fmtNum(r.base_amount)} ${r.base_unit}`, r.label_name, r.sterilization_load && t('ld_' + r.sterilization_load)].filter(Boolean).join(' · ')];
-    default: return [`${r.code} · ${lk(r)}`, name === 'contamination' ? lk(r, 'description') : ''];
-  }
-}
-
-function controlFor(name, key, spec, value, creating, keyField) {
-  const B = S.boot;
-  let el;
-  switch (spec.t) {
-    case 'text': el = h('textarea', { class: 'inp', rows: 3, value: value ?? '' }); break;
-    case 'bool': {
-      const inp = h('input', { type: 'checkbox', checked: !!value });
-      return { el: h('label', { class: 'check' }, inp, h('span', { text: t('lf_' + key) })), get: () => inp.checked, plain: true };
-    }
-    case 'num': case 'int': el = input({ type: 'text', inputmode: 'decimal', value: value ?? '' }); break;
-    case 'date': el = input({ type: 'date', value: value || '' }); break;
-    case 'enum': el = select(spec.list.map((v) => ({ value: v, label: ENUM_PREFIX[key] ? t(ENUM_PREFIX[key] + v) : v })), { value: value ?? '', empty: '—' }); break;
-    case 'fk': el = select((B.species || []).map((s) => ({ value: s.id, label: `${s.code} · ${s.latin_name}` })), { value: value ?? '', empty: '—' }); break;
-    default: el = input({ type: 'text', value: value ?? '', maxlength: spec.max || 12, autocapitalize: spec.t === 'code' || spec.t === 'prefix' ? 'characters' : 'sentences' });
-  }
-  if (key === keyField && !creating) el.disabled = true;
-  return {
-    el,
-    get: () => {
-      if (spec.t === 'num' || spec.t === 'int') { const n = numVal(el); if (Number.isNaN(n)) throw new Error(t('errNumber', t('lf_' + key))); return n; }
-      return el.value === '' ? null : el.value;
-    },
-  };
-}
-
-function stagesEditor(stages) {
-  const rows = S.boot.enums.STAGES.map((st) => {
-    const r = (stages || {})[st] || [];
-    const a = input({ type: 'text', inputmode: 'numeric', maxlength: 4, value: r[0] ?? '' });
-    const b = input({ type: 'text', inputmode: 'numeric', maxlength: 4, value: r[1] ?? '' });
-    return { st, a, b };
-  });
-  return {
-    el: h('div', { class: 'stack' }, h('h3', { class: 'sub-title', text: t('stagesTitle') }), h('p', { class: 'muted small', text: t('stagesHint') }),
-      ...rows.map(({ st, a, b }) => h('div', { class: 'stage-row' }, h('span', { text: t('sg_' + st) }), a, h('span', { text: '–' }), b, h('span', { class: 'muted', text: t('daysShort') })))),
-    get: () => Object.fromEntries(rows.map(({ st, a, b }) => [st, [a.value.trim(), b.value.trim() || a.value.trim()]])),
-  };
-}
-
-function ingredientsEditor(list) {
-  const box = h('div', { class: 'stack' });
-  const rows = [];
-  const add = (ing = {}) => {
-    const r = {
-      name: input({ type: 'text', maxlength: 60, value: ing.name || '', placeholder: t('ingredient') }),
-      amount: input({ type: 'text', inputmode: 'decimal', value: ing.amount ?? '', placeholder: '5' }),
-      unit: input({ type: 'text', maxlength: 10, value: ing.unit || 'g' }),
-      notes: input({ type: 'text', maxlength: 200, value: ing.notes || '', placeholder: t('notesShort') }),
-    };
-    rows.push(r);
-    box.append(h('div', { class: 'ing-row' }, r.name, r.amount, r.unit, r.notes));
-  };
-  (list || []).forEach(add);
-  if (!rows.length) add();
-  return {
-    el: h('div', { class: 'stack' }, h('h3', { class: 'sub-title', text: t('ingredientsTitle') }), h('p', { class: 'muted small', text: t('ingredientsHint') }), box,
-      h('button', { type: 'button', class: 'btn btn-ghost', onclick: () => add() }, icon('plus', 18), t('addIngredient'))),
-    get: () => rows.map((r) => ({ name: r.name.value.trim(), amount: r.amount.value.trim().replace(',', '.'), unit: r.unit.value.trim(), notes: r.notes.value.trim() || null }))
-      .filter((r) => r.name),
-  };
-}
-
-async function editEntry(name, row) {
-  const spec = S.boot.specs[name];
-  const creating = !row;
-  const res = await sheet(creating ? t('addEntry', t('ls_' + name)) : rowLabel(name, row)[0], (close) => {
-    const ctrls = Object.entries(spec.fields).map(([k, f]) => [k, controlFor(name, k, f, row ? row[k] : (k === 'active' ? 1 : null), creating, spec.key)]);
-    const stages = name === 'species' ? stagesEditor(row && row.stages) : null;
-    const ings = name === 'recipe' ? ingredientsEditor(row && row.ingredients) : null;
-    const form = h('form', {
-      class: 'stack', novalidate: true,
-      onsubmit: (e) => {
-        e.preventDefault();
-        try {
-          const body = {};
-          for (const [k, c] of ctrls) { if (!creating && k === spec.key) continue; body[k] = c.get(); }
-          if (stages) body.stages = stages.get();
-          if (ings) body.ingredients = ings.get();
-          close(body);
-        } catch (err) { fail(err); }
-      },
-    }, ...ctrls.map(([k, c]) => (c.plain ? c.el : field(t('lf_' + k) + (spec.required.includes(k) ? ' *' : ''), c.el))),
-    stages ? stages.el : null, ings ? ings.el : null,
-    h('p', { class: 'muted small', text: t('hideNote') }),
-    h('button', { type: 'submit', class: 'btn btn-primary btn-lg btn-block', text: t('save') }));
-    return form;
-  });
-  if (!res) return;
-  try {
-    if (creating) await api(`/api/lookups/${name}`, { method: 'POST', body: res });
-    else await api(`/api/lookups/${name}/${encodeURIComponent(row[spec.key])}`, { method: 'PATCH', body: res });
-    await loadBoot();
-    toast(t('saved'));
-    refresh();
-  } catch (e) { fail(e); }
-}
-
-route('/settings/list/:name', async ({ name }) => {
-  const spec = S.boot.specs[name];
-  if (!spec) throw new Error(t('notFound'));
-  const rows = S.boot[listKey[name]] || [];
-  return h('div', { class: 'view' },
-    head('/settings', t('settingsTitle'), t('ls_' + name)),
-    h('div', { class: 'list' }, ...rows.map((r) => {
-      const [a, b] = rowLabel(name, r);
-      return h('button', { type: 'button', class: `more-row ${r.active === 0 ? 'inactive' : ''}`, onclick: () => editEntry(name, r) },
-        h('span', { class: 'more-main' }, h('strong', { text: a }), b ? h('span', { class: 'muted', text: b }) : null,
-          r.active === 0 ? h('span', { class: 'mini-tag', text: t('hidden') }) : null),
-        icon('edit', 18));
-    })),
-    h('button', { type: 'button', class: 'btn btn-primary btn-lg btn-block', onclick: () => editEntry(name, null) }, icon('plus', 20), t('addEntry', t('ls_' + name))));
-}, { title: 'settingsTitle', nav: 'more' });
-
-/* ================================================================ label templates */
-
-const SAMPLE = {
-  MEDIA: { code: 'M3', recipe: 'AGAR 2 %', run: 'R09' },
-  CLONE: { code: 'C4', sp: 'PO', p: '1' },
-  TRANSFER: { code: 'A2', sp: 'PE', p: '2', parent: 'M2' },
-  GRAIN: { code: 'G4', sp: 'PO', p: '3', parent: 'G2', run: 'R10' },
-  SUBSTRATE: { code: 'S1', sp: 'PO', p: '4', parent: 'G1', extra: '1,2 kg bukva' },
-  WATER: { code: 'W1', sp: 'PO', parent: 'C3' },
-  CONTROL: { code: 'M4', run: 'R09' },
-  DEFAULT: { code: 'X1', sp: 'PO', p: '2' },
-};
-function sampleVars(kind) {
-  const today = isoDate();
-  const plus = (days, months = 0) => { const d = new Date(); d.setMonth(d.getMonth() + months); d.setDate(d.getDate() + days); return isoDate(d); };
-  return { code: '', sp: '', strain: '', p: '', parent: '', recipe: '', run: '', inoc: today, ster: today, prep: today, stored: today, extra: '', role: '',
-    date: today, check: plus(0, S.boot.settings.waterCheckMonths), until: plus(S.boot.settings.runCheckDays), ...SAMPLE[kind] };
-}
-
-route('/settings/templates', async () => {
-  const B = S.boot;
-  const cards = B.enums.TEMPLATE_KINDS.map((kind) => {
-    const tpl = B.templates[kind] || {};
-    const ins = ['line1', 'line2', 'line3'].map((k) => input({ type: 'text', maxlength: 120, value: tpl[k] || '', class: 'inp mono' }));
-    const prev = h('div', { class: 'tpl-preview' });
-    const paint = () => {
-      const vars = sampleVars(kind);
-      const lines = ins.map((i) => renderLine(i.value.trim(), vars)).filter((l, i) => l || i === 0);
-      prev.replaceChildren(labelPreview(vars.code, lines, Math.min(280, window.innerWidth - 80)));
-    };
-    ins.forEach((i) => i.addEventListener('input', paint));
-    paint();
-    const save = async () => {
-      try {
-        await api(`/api/templates/${kind}`, { method: 'PUT', body: { line1: ins[0].value.trim(), line2: ins[1].value.trim() || null, line3: ins[2].value.trim() || null } });
-        await loadBoot();
-        toast(t('saved'));
-      } catch (e) { fail(e); }
-    };
-    return h('div', { class: 'card tpl-card' },
-      h('div', { class: 'sec-head' }, h('strong', { text: t('tk_' + kind) }), h('span', { class: 'muted small', text: kind })),
-      ...ins.map((i, n) => field(t('tplLine', n + 1), i)), prev,
-      h('button', { type: 'button', class: 'btn btn-ghost', text: t('save'), onclick: save }));
-  });
-  return h('div', { class: 'view' },
-    head('/settings', t('settingsTitle'), t('templatesTitle')),
-    h('div', { class: 'card prose' }, h('p', { text: t('tplHelp1') }), h('p', { class: 'mono small', text: '{code} {sp} {strain} {p} {parent} {recipe} {run} {date} {inoc} {ster} {prep} {stored} {check} {until} {extra} {role}' }), h('p', { text: t('tplHelp2') })),
-    ...cards);
-}, { title: 'templatesTitle', nav: 'more' });
+      row('/labels', 'label', t('navLabels'), t('labelsSub')),
+      row('/settings/sheet', 'print', t('sheetSetup'), `${String(g.labelW).replace('.', ',')} × ${String(g.labelH).replace('.', ',')} mm · ${g.cols * g.rows}`)),
+    h('h2', { class: 'sec-title', text: t('setItems') }),
+    h('div', { class: 'list' },
+      row('/settings/types', 'types', t('itemTypes'), t('nTypes', B.types.length)),
+      row('/settings/photos', 'camera', t('setPhotos'), `${B.settings.photoMaxPx} px`)),
+    h('h2', { class: 'sec-title', text: t('setData') }),
+    h('div', { class: 'list' },
+      row('/settings/trash', 'bin', t('trash'), t('trashSub')),
+      row('/settings/data', 'data', t('dataBackup'), t('dataSub'))),
+    h('h2', { class: 'sec-title', text: t('setAbout') }),
+    h('div', { class: 'card about' },
+      h('p', {}, h('strong', { text: 'Spora' }), ` ${B.version}`),
+      h('p', { class: 'muted small', text: t('aboutText') }),
+      h('button', { type: 'button', class: 'btn btn-ghost', onclick: () => window.dispatchEvent(new Event('spora:logout')) }, icon('logout', 18), t('logout'))));
+}, { title: 'navSettings', nav: 'settings' });
 
 /* ================================================================ label sheet */
 
@@ -224,11 +48,12 @@ route('/settings/sheet', async () => {
   let g = { ...B.settings.labelSheet };
   let samples = [];
   try {
-    samples = (await api('/api/labels/queue')).queue.slice(0, 6).map((x) => ({ code: x.code, lines: x.lines }));
+    samples = (await api('/api/items?scope=active')).items.slice(0, 6).map((it) => ({ qr: itemUrl(it.code), lines: labelLines(it) }));
   } catch {}
-  if (!samples.length) samples = [{ code: 'G4', lines: ['G4 · PO · P3 · ←G2', '20.12.2026. · R10'] }, { code: 'M3', lines: ['M3 · AGAR 2 %', 'R09 · 17.12.2026.'] }];
+  if (!samples.length) samples = [{ qr: itemUrl('G4'), lines: ['G4 · PO · P3 · ←G2', '20.12.2026. · Zrno'] }, { qr: itemUrl('M3'), lines: ['M3', '17.12.2026. · Podloga (prazna)'] }];
   const ins = Object.fromEntries(SHEET_FIELDS.map((k) => [k, input({ type: 'text', inputmode: 'decimal', value: String(g[k]).replace('.', ',') })]));
   const outline = h('input', { type: 'checkbox', checked: !!g.outline });
+  const url = input({ type: 'url', maxlength: 200, value: B.settings.publicUrl || '', placeholder: 'https://spora.appnest.online' });
   const prev = h('div');
   const read = () => {
     const out = { ...g };
@@ -247,7 +72,7 @@ route('/settings/sheet', async () => {
   const save = async () => {
     try {
       const v = read();
-      await api('/api/settings', { method: 'PUT', body: { labelSheet: v } });
+      await api('/api/settings', { method: 'PUT', body: { labelSheet: v, publicUrl: url.value.trim() } });
       await loadBoot();
       toast(t('saved'));
     } catch (e) { fail(e); }
@@ -255,7 +80,7 @@ route('/settings/sheet', async () => {
   const grp = (title, keys) => h('div', { class: 'stack' }, h('h3', { class: 'sub-title', text: title }),
     h('div', { class: 'grid-2' }, ...keys.map((k) => field(t('sh_' + k), ins[k]))));
   return h('div', { class: 'view' },
-    head('/labels', t('navLabels'), t('sheetSetup')),
+    head(t('sheetSetup'), { backTo: '/settings', backLabel: t('navSettings') }),
     h('div', { class: 'card prose' }, h('p', { text: t('sheetHelp1') }), h('p', { text: t('sheetHelp2') })),
     h('h3', { class: 'sub-title', text: t('presets') }),
     h('div', { class: 'row-wrap' }, ...PRESETS.map((p) => h('button', { type: 'button', class: 'btn btn-ghost', text: p.name, onclick: () => preset(p) }))),
@@ -263,60 +88,132 @@ route('/settings/sheet', async () => {
     grp(t('shLabel'), ['labelW', 'labelH', 'marginTop', 'marginLeft', 'gapX', 'gapY']),
     grp(t('shContent'), ['padding', 'qrMm', 'line1Pt', 'line2Pt']),
     h('label', { class: 'check' }, outline, h('span', { text: t('sh_outline') })),
+    field(t('set_publicUrl'), url, t('publicUrlHint')),
     h('h3', { class: 'sub-title', text: t('sheetPreview') }), prev,
     h('button', { type: 'button', class: 'btn btn-ghost btn-lg btn-block', onclick: () => { try { printTestSheet(read()); } catch (e) { fail(e); } } }, icon('print', 20), t('printTest')),
     h('div', { class: 'sticky-actions' }, h('button', { type: 'button', class: 'btn btn-primary btn-lg btn-block', text: t('save'), onclick: save })));
-}, { title: 'sheetSetup', nav: 'labels' });
+}, { title: 'sheetSetup', nav: 'settings' });
 
-/* ================================================================ rules and constants */
+/* ================================================================ item types */
 
-const RULES = [
-  ['setRound', ['uncheckedDays', 'runCheckDays']],
-  ['setSter', ['sterDefaultTempC', 'sterRefTempC', 'sterZ']],
-  ['setAlerts', ['passageWarn', 'fridgeRefreshDays', 'fridgeWarnAheadDays', 'waterCheckMonths', 'grainUnusedDays']],
-  ['setPhotos', ['photoMaxPx', 'photoThumbPx', 'photoQuality']],
-];
-
-route('/settings/rules', async () => {
+route('/settings/types', async () => {
   const B = S.boot;
-  const s = B.settings;
-  const D = B.defaults;
-  const ins = {};
-  const numField = (k) => {
-    ins[k] = input({ type: 'text', inputmode: 'decimal', value: String(s[k]).replace('.', ',') });
-    return field(t('set_' + k), ins[k], t('defaultIs', String(D[k]).replace('.', ',')));
-  };
-  const targets = Object.fromEntries(B.enums.LOADS.map((l) => [l, input({ type: 'text', inputmode: 'decimal', value: String(s.sterTargets[l]) })]));
-  const marker = input({ type: 'text', maxlength: 40, value: s.fridgeMarker || '' });
-  const url = input({ type: 'url', maxlength: 200, value: s.publicUrl || '', placeholder: 'https://spora.appnest.online' });
-  const save = async () => {
+  return h('div', { class: 'view' },
+    head(t('itemTypes'), { backTo: '/settings', backLabel: t('navSettings') }),
+    h('p', { class: 'muted small', text: t('typesHint') }),
+    h('div', { class: 'list' }, ...B.types.map((ty) => link(`/settings/types/${ty.id}`, { class: 'irow' },
+      h('span', { class: 'irow-ico' }, typeIcon(ty.icon, 24)),
+      h('span', { class: 'irow-main' },
+        h('span', { class: 'irow-top' }, h('strong', { text: typeName(ty) }), h('span', { class: 'irow-strain', text: ty.prefix })),
+        h('span', { class: 'irow-sub', text: [ty.colonize_days ? `${ty.colonize_days} ${t('daysShort')}` : null, ty.in_planner ? t('inPlanner') : null, t('nItems', ty.item_count)].filter(Boolean).join(' · ') })),
+      icon('next', 18)))),
+    link('/settings/types/new', { class: 'btn btn-primary btn-lg btn-block' }, icon('plus', 20), t('newType')));
+}, { title: 'itemTypes', nav: 'settings' });
+
+function typeForm(ty) {
+  const B = S.boot;
+  const creating = !ty.id;
+  const prefix = input({ type: 'text', value: ty.prefix || '', maxlength: 3, autocapitalize: 'characters', class: 'inp code-inp', required: true, disabled: !creating && ty.item_count > 0 });
+  const nameHr = input({ type: 'text', value: ty.name_hr || '', maxlength: 40, required: true });
+  const nameEn = input({ type: 'text', value: ty.name_en || '', maxlength: 40, required: true });
+  let iconName = ty.icon || 'jar';
+  const iconBox = h('div', { class: 'chips chips-icons', role: 'radiogroup' });
+  const paintIcons = () => iconBox.replaceChildren(...B.icons.map((n) => h('button', {
+    type: 'button', class: `chip chip-icon ${n === iconName ? 'on' : ''}`, 'aria-label': n, title: n, role: 'radio', 'aria-checked': n === iconName ? 'true' : 'false',
+    onclick: () => { iconName = n; paintIcons(); },
+  }, typeIcon(n, 22))));
+  paintIcons();
+  const days = input({ type: 'number', inputmode: 'numeric', min: 1, max: 365, value: ty.colonize_days ?? '' });
+  const planner = toggle(t('showInPlanner'), creating ? true : !!ty.in_planner);
+  const sort = input({ type: 'number', inputmode: 'numeric', value: ty.sort ?? (B.types.length + 1) * 10 });
+  return h('form', { class: 'stack', onsubmit: async (e) => {
+    e.preventDefault();
     try {
-      const body = {};
-      for (const [k, inp] of Object.entries(ins)) {
-        const n = numVal(inp);
-        if (n === null || Number.isNaN(n)) throw new Error(t('errNumber', t('set_' + k)));
-        if (n !== s[k]) body[k] = n;
-      }
-      const st = {};
-      for (const [l, inp] of Object.entries(targets)) { const n = numVal(inp); if (n === null || Number.isNaN(n)) throw new Error(t('errNumber', t('ld_' + l))); st[l] = n; }
-      if (JSON.stringify(st) !== JSON.stringify(s.sterTargets)) body.sterTargets = st;
-      if (marker.value.trim() !== (s.fridgeMarker || '')) body.fridgeMarker = marker.value.trim();
-      if (url.value.trim() !== (s.publicUrl || '')) body.publicUrl = url.value.trim();
-      if (!Object.keys(body).length) { toast(t('noChanges')); return; }
-      await api('/api/settings', { method: 'PUT', body });
+      const body = { name_hr: nameHr.value, name_en: nameEn.value, icon: iconName, colonize_days: days.value === '' ? null : Number(days.value), in_planner: planner.input.checked, sort: Number(sort.value) || 0 };
+      if (!prefix.disabled) body.prefix = prefix.value;
+      if (creating) await post('/api/item_type', body); else await patch(`/api/item_type/${ty.id}`, body);
       await loadBoot();
       toast(t('saved'));
-      refresh();
-    } catch (e) { fail(e); }
+      go('/settings/types', { replace: true });
+    } catch (err) { fail(err); }
+  } },
+  h('div', { class: 'grid-2' }, field(t('codePrefix'), prefix, creating ? t('prefixHint') : ty.item_count ? t('prefixFixed') : null), field(t('colonizeDays'), days, t('colonizeDaysHint'))),
+  h('div', { class: 'grid-2' }, field(t('nameHr'), nameHr), field(t('nameEn'), nameEn)),
+  field(t('icon'), iconBox),
+  planner.el,
+  field(t('sortOrder'), sort),
+  h('div', { class: 'sticky-actions' }, h('button', { type: 'submit', class: 'btn btn-primary btn-lg btn-block', text: t('save') })));
+}
+
+route('/settings/types/new', async () => h('div', { class: 'view' }, head(t('newType'), { backTo: '/settings/types', backLabel: t('itemTypes') }), typeForm({})),
+  { title: 'newType', nav: 'settings' });
+
+route('/settings/types/:id', async ({ id }) => {
+  const ty = S.boot.types.find((x) => x.id === Number(id)) || await api(`/api/item_type/${Number(id)}`);
+  const trash = async () => {
+    if (!(await confirmSheet(t('trashQ', typeName(ty)), [t('trashTypeNote')], t('toTrash'), { danger: true }))) return;
+    try { await post(`/api/item_type/${ty.id}/trash`); await loadBoot(); go('/settings/types', { replace: true }); } catch (e) { fail(e); }
   };
-  return h('div', { class: 'view' },
-    head('/settings', t('settingsTitle'), t('rulesTitle')),
-    ...RULES.map(([title, keys]) => h('section', { class: 'sec' }, h('h2', { class: 'sec-title', text: t(title) }), h('div', { class: 'grid-2' }, ...keys.map(numField)))),
-    h('section', { class: 'sec' }, h('h2', { class: 'sec-title', text: t('setTargets') }), h('p', { class: 'muted small', text: t('setTargetsHint') }),
-      h('div', { class: 'grid-2' }, ...B.enums.LOADS.map((l) => field(t('ld_' + l), targets[l], t('defaultIs', D.sterTargets[l])))))
-    ,
-    h('section', { class: 'sec' }, h('h2', { class: 'sec-title', text: t('setLabelsRules') }),
-      field(t('set_fridgeMarker'), marker, t('fridgeMarkerHint', D.fridgeMarker)),
-      field(t('set_publicUrl'), url, t('publicUrlHint'))),
-    h('div', { class: 'sticky-actions' }, h('button', { type: 'button', class: 'btn btn-primary btn-lg btn-block', text: t('save'), onclick: save })));
-}, { title: 'rulesTitle', nav: 'more' });
+  return h('div', { class: 'view' }, head(typeName(ty), { backTo: '/settings/types', backLabel: t('itemTypes') }), typeForm(ty),
+    h('button', { type: 'button', class: 'btn btn-ghost btn-block danger-btn', onclick: trash }, icon('bin', 18), t('toTrash')));
+}, { title: 'itemTypes', nav: 'settings' });
+
+/* ================================================================ photos */
+
+route('/settings/photos', async () => {
+  const s = S.boot.settings;
+  const max = input({ type: 'number', inputmode: 'numeric', min: 800, max: 6000, value: s.photoMaxPx });
+  const thumb = input({ type: 'number', inputmode: 'numeric', min: 160, max: 1200, value: s.photoThumbPx });
+  const qual = input({ type: 'text', inputmode: 'decimal', value: String(s.photoQuality).replace('.', ',') });
+  return h('div', { class: 'view' }, head(t('setPhotos'), { backTo: '/settings', backLabel: t('navSettings') }),
+    h('p', { class: 'muted small', text: t('photosHint') }),
+    h('form', { class: 'stack', onsubmit: async (e) => {
+      e.preventDefault();
+      try {
+        const qv = numVal(qual);
+        if (qv === null || Number.isNaN(qv)) throw new Error(t('errNumber', t('photoQuality')));
+        await api('/api/settings', { method: 'PUT', body: { photoMaxPx: Number(max.value), photoThumbPx: Number(thumb.value), photoQuality: qv } });
+        await loadBoot();
+        toast(t('saved'));
+      } catch (err) { fail(err); }
+    } },
+    h('div', { class: 'grid-2' }, field(t('photoMaxPx'), max), field(t('photoThumbPx'), thumb)),
+    field(t('photoQuality'), qual, '0,5 – 0,95'),
+    h('button', { type: 'submit', class: 'btn btn-primary btn-lg btn-block', text: t('save') })));
+}, { title: 'setPhotos', nav: 'settings' });
+
+/* ================================================================ trash */
+
+route('/settings/trash', async () => {
+  const d = await api('/api/trash');
+  const restore = async (url, name) => {
+    try { await post(url); await loadBoot(); toast(t('restored', name)); refresh(); } catch (e) { fail(e); }
+  };
+  const group = (title, rows, label, url) => (rows.length ? h('section', { class: 'sec' }, h('h2', { class: 'sec-title', text: `${title} · ${rows.length}` }),
+    h('div', { class: 'list' }, ...rows.map((r) => h('div', { class: 'irow' },
+      h('span', { class: 'irow-main' }, h('strong', { text: label(r) }), h('span', { class: 'irow-sub', text: t('trashedOn', fmtDate(r.deleted_at.slice(0, 10))) })),
+      h('button', { type: 'button', class: 'btn btn-ghost', onclick: () => restore(url(r), label(r)) }, icon('restore', 18), t('restore')))))) : null);
+  const any = Object.values(d).some((x) => x.length);
+  return h('div', { class: 'view' }, head(t('trash'), { backTo: '/settings', backLabel: t('navSettings') }),
+    h('p', { class: 'muted small', text: t('trashHint') }),
+    any ? null : h('p', { class: 'muted center pad', text: t('trashEmpty') }),
+    group(t('items'), d.items, (r) => [r.code, r.strain_abbr].filter(Boolean).join(' · '), (r) => `/api/items/${enc(r.code)}/restore`),
+    group(t('navStrains'), d.strains, (r) => r.name, (r) => `/api/strain/${r.id}/restore`),
+    group(t('navLocations'), d.locations, (r) => r.name, (r) => `/api/location/${r.id}/restore`),
+    group(t('tabSupplies'), d.supplies, (r) => r.name, (r) => `/api/supply/${r.id}/restore`),
+    group(t('tabRecipes'), d.recipes, (r) => r.name, (r) => `/api/recipe/${r.id}/restore`),
+    group(t('vendors'), d.vendors, (r) => r.name, (r) => `/api/vendor/${r.id}/restore`),
+    group(t('itemTypes'), d.item_types, (r) => `${r.prefix} · ${lang() === 'hr' ? r.name_hr : r.name_en}`, (r) => `/api/item_type/${r.id}/restore`));
+}, { title: 'trash', nav: 'settings' });
+
+/* ================================================================ data */
+
+route('/settings/data', async () => {
+  const dl = (href, ico, title, sub) => h('a', { class: 'more-row', href, download: '' }, icon(ico), h('span', { class: 'more-main' }, h('strong', { text: title }), h('span', { class: 'muted', text: sub })));
+  return h('div', { class: 'view' }, head(t('dataBackup'), { backTo: '/settings', backLabel: t('navSettings') }),
+    h('div', { class: 'list' },
+      dl('/api/backup', 'data', t('backupZip'), t('backupSub')),
+      dl('/api/export/csv', 'data', t('exportCsv'), t('exportCsvSub')),
+      dl('/api/export/json', 'data', t('exportJson'), t('exportJsonSub'))),
+    h('div', { class: 'card prose' }, h('p', { text: t('backupHelp1') }), h('p', { text: t('backupHelp2') })));
+}, { title: 'dataBackup', nav: 'settings' });

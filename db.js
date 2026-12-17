@@ -1,5 +1,6 @@
 /**
  * Spora - SQLite access. node:sqlite (built into Node >= 22.13), no driver to install.
+ * (v2: the shelf schema in migrations/001_init.sql)
  *
  *   open(dataDir)   opens DATA_DIR/spora.db, sets pragmas, applies migrations
  *   q(db, sql)      cached prepared statement
@@ -65,6 +66,11 @@ function migrate(db) {
     applied_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
   )`);
   const applied = new Map(db.prepare('SELECT version, name, checksum FROM schema_migrations').all().map((r) => [r.version, r]));
+  // Spora v1 (containers, runs) had a different schema; v2 starts fresh rather than half-converting it
+  if (db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'container'").get()) {
+    throw new Error('This data folder holds Spora v1 data (containers, runs). Spora v2 starts from a new database: '
+      + 'stop the service, move the folder aside (mv data data-v1), then run passwd and seed again. See POSTAVLJANJE.md.');
+  }
   const done = [];
   for (const m of migrationFiles()) {
     const a = applied.get(m.version);

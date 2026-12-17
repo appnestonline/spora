@@ -1,11 +1,16 @@
 /* Spora - boot: theme, language, login, navigation, service worker. */
 
-import { $, S, api, render, go, onAuthLost, store, toast, loadBoot, t } from './ui.js';
+import { $, S, api, render, go, onAuthLost, store, toast, loadBoot, icon, t } from './ui.js';
 import { setLang, lang, applyStatic } from './i18n.js';
-import './views.js';
-import './forms.js';
+import './shelf.js';
+import './item.js';
+import './catalog.js';
+import './inventory.js';
 import './labels.js';
 import './settings.js';
+
+// nav icons come from the one icon set in ui.js
+document.querySelectorAll('[data-ico]').forEach((a) => a.prepend(icon(a.dataset.ico, a.classList.contains('bnav-scan') ? 28 : 22)));
 
 /* ---------------------------------------------------------------- theme & language */
 
@@ -42,7 +47,7 @@ if (window.matchMedia) window.matchMedia('(prefers-color-scheme: dark)').addEven
 function show(which) {
   $('view-loading').hidden = which !== 'loading';
   $('view-login').hidden = which !== 'login';
-  $('app').hidden = which !== 'app';
+  $('shell').hidden = which !== 'app';
   $('bnav').hidden = which !== 'app';
   document.body.classList.toggle('with-nav', which === 'app');
 }
@@ -75,10 +80,9 @@ $('login-form').addEventListener('submit', async (e) => {
 export async function logout() {
   try { await api('/api/logout', { method: 'POST', body: {} }); } catch {}
   try { if (window.caches) await Promise.all(['spora-api', 'spora-photos-v1'].map((k) => caches.delete(k))); } catch {}
-  S.round = null;
-  store.remove('round');
   showLogin();
 }
+window.addEventListener('spora:logout', logout);
 
 onAuthLost(() => { if (S.boot) toast(t('errSession')); showLogin(); });
 
