@@ -54,12 +54,21 @@ phone ──HTTPS──► Caddy ─► server.js (node:http, 127.0.0.1:3010)
   `textContent` only, no inline scripts or styles, strict CSP, no third-party
   anything. Croatian default, English toggle, dark mode. Bottom nav on a phone
   (Polica · Planer · Skeniraj · Zalihe · Više), a sidebar from 900 px up.
-- **Items.** A code is the type's prefix plus the next number (C4, G4, S1…),
-  never reused, even for items in the trash. A child takes its parent's strain and
-  location, with generation = parent + 1. Statuses: planned, empty, colonizing, colonized,
+- **Items.** A code is the type's prefix plus the lowest number that no item
+  outside the trash uses (C4, G4, S1…). An item in the trash keeps its code until
+  a new item needs it; then it is stored as `G1~5` (id 5). Restored, it gets G1
+  back if that is still free, otherwise the next free code (the log says
+  `G1 → G7`). Outside the trash a code never changes: it is on the label. A child
+  takes its parent's strain and location, with generation = parent + 1. Statuses: planned, empty, colonizing, colonized,
   fruiting, stored, watch (on the shelf) and used, gifted, contaminated, failed
   (finished; contaminated can carry a code: BAC, TRI, RHI, NEU, BLK, YST, ?).
   A location can set a status on arrival (the fridge → stored).
+- **Source.** A child records how much of its parent (source) went into it
+  (ml, g, pieces or % of a plate) and whether that used the source up (the
+  source is then marked *used*). The source's page adds up what was taken from
+  it. An empty or planned item has **Inokuliraj** (inoculate) in place of
+  *Dijete*: pick the source and the amount; the status becomes colonizing and the
+  start date becomes the inoculation day (the preparation day stays in the log).
 - **Activity log.** Every item has an append-only log: created, note, photo,
   status, move, harvest (flush, fresh/dry grams), child, edit (which fields),
   trash, restore. Mistakes are corrected with a note or an edit, which is logged.
@@ -88,7 +97,7 @@ phone ──HTTPS──► Caddy ─► server.js (node:http, 127.0.0.1:3010)
 `item_type` (prefix, names, icon, default colonization days, shown in planner),
 `strain` (name, abbreviation, species, colonization days per type),
 `location` (with arrival status), `vendor`, `supply`, `recipe` (ingredients as
-JSON), `item`, `activity`, `photo`, `stock_move`. Plumbing: `setting`, `auth`,
+JSON), `item` (with `source_amount` + `source_unit`), `activity`, `photo`, `stock_move`. Plumbing: `setting`, `auth`,
 `session`, `schema_migrations` (with checksums). Views `v_item` and `v_harvest`.
 `node admin.js sql "SELECT ..."` runs read-only queries.
 
@@ -98,7 +107,7 @@ JSON), `item`, `activity`, `photo`, `stock_move`. Plumbing: `setting`, `auth`,
 |---|---|
 | How close to MycoFile | Its sections and flows (shelf, planner, strains with per-type colonization days, supplies/recipes/stock, locations with QR, analytics with n, labels, trash). Not its name, look or wording. |
 | Sterilization runs | Dropped as a feature. The handoff's R01–R04 are tags plus the run details in each item's first log note. |
-| Trash | Kept forever, not 30 days: nothing is ever deleted. |
+| Trash | Kept forever, not 30 days: nothing is ever deleted. A code in the trash is free for new items. |
 | Strain photos, strain lineage, cloud sync, teams | Not built. One person, one server. |
 | SQLite or Postgres | SQLite through `node:sqlite`: one file, `VACUUM INTO` snapshots, no extra service. |
 | Where it runs | The Contabo VPS like the siblings: systemd + Caddy. |

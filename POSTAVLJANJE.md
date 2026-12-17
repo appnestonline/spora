@@ -171,6 +171,7 @@ novu verziju dobije čim ima signala; spremljena kopija služi samo kad mreže n
 |---|---|
 | Servis se ne diže, u zapisu *Spora needs Node.js 22.13 or newer* | Node je prestar, vidi 0. |
 | Servis se ne diže, u zapisu *This data folder holds Spora v1 data* | Vidi [Nadogradnja s v1 na v2](#nadogradnja-s-v1-na-v2). |
+| Servis se ne diže, `status=226/NAMESPACE` | Mapa `data/` ne postoji (npr. nakon novog `git clone`; nije u gitu). Kao `deploy`: `cd ~/apps/spora && mkdir -m 700 -p data backups`, pa 2b (lozinka, seed) i `sudo systemctl restart spora`. |
 | Servis se ne diže (EACCES/EROFS) | `sudo chown -R deploy:deploy /home/deploy/apps/spora/data /home/deploy/apps/spora/backups`; `ReadWritePaths` mora pokazivati na `data` (i `backups` za kopiju). |
 | `systemctl reload caddy` ne uspije, a `validate` kaže *Valid* | Ako piše *permission denied* za `/var/log/caddy/spora.log`: `sudo chown caddy:caddy /var/log/caddy/spora.log`, pa ponovi reload. |
 | Stranica: 502 Bad Gateway | `systemctl status spora`, `journalctl -u spora -n 50` |

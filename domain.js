@@ -28,9 +28,11 @@ const STATUSES = ['planned', 'empty', 'colonizing', 'colonized', 'fruiting', 'st
 const FINISHED = new Set(['used', 'gifted', 'contaminated', 'failed']);
 const CONTAM = ['BAC', 'TRI', 'RHI', 'NEU', 'BLK', 'YST', 'UNKNOWN'];
 const UNITS = ['g', 'kg', 'ml', 'l', 'kom'];
+// how much of the source went into an item: ml of liquid culture, g of grain, pieces of agar, % of a plate
+const SOURCE_UNITS = ['ml', 'g', 'kom', 'pct'];
 const ICONS = ['clone', 'plate', 'cup', 'flask', 'jar', 'bag', 'gift', 'vial', 'media', 'syringe', 'print', 'swab', 'tub', 'block'];
 const EXPORT_TABLES = ['item_type', 'strain', 'location', 'item', 'activity', 'photo', 'vendor', 'supply', 'stock_move', 'recipe', 'setting'];
-const VERSION = '2.0.0';
+const VERSION = '2.1.0';
 
 /* ---------------------------------------------------------------- dates */
 
@@ -342,15 +344,45 @@ function mustItem(db, code, { allowTrash = false } = {}) {
   return r;
 }
 
-// codes are never reused: the next number is above every code with that prefix, trash included
+// the next codes are the lowest numbers no item outside the trash uses (a trashed item gives its code up)
 function nextCodes(db, prefix, count = 1) {
-  const re = new RegExp(`^${prefix}(\\d+)$`);
-  let max = 0;
-  for (const r of q(db, 'SELECT code FROM item WHERE code LIKE ?').all(`${prefix}%`)) {
+  const re = new RegExp(`^${prefix.replace(/[^A-Z0-9]/g, '')}(\\d+)$`);
+  const used = new Set();
+  for (const r of q(db, 'SELECT code FROM item WHERE code LIKE ? AND deleted_at IS NULL').all(`${prefix}%`)) {
     const m = re.exec(r.code);
-    if (m) max = Math.max(max, Number(m[1]));
+    if (m) used.add(Number(m[1]));
   }
-  return Array.from({ length: count }, (_, i) => `${prefix}${max + 1 + i}`);
+  const out = [];
+  for (let n = 1; out.length < count; n++) if (!used.has(n)) out.push(`${prefix}${n}`);
+  return out;
+}
+
+// a released code: G1 -> G1~5 (id 5). '~' is never part of a real code, so it cannot clash.
+const baseCode = (code) => String(code).replace(/~\d+$/, '');
+
+// make `code` free for a new or restored item: a trashed holder gives it up, a live one keeps it
+function takeCode(db, code, forId = null) {
+  const holder = itemRow(db, code);
+  if (!holder || holder.id === forId) return;
+  if (!holder.deleted_at) throw bad(`${code} already exists`, 'duplicate');
+  q(db, "UPDATE item SET code = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = ?").run(`${holder.code}~${holder.id}`, holder.id);
+  addActivity(db, holder.id, { day: localDate(), time: localTime(), kind: 'edit', text: 'code' });
+}
+
+function sourceAmount(b) {
+  const amount = num(b.source_amount, 'amount taken from the source', { min: 0, max: 1e6 });
+  if (!amount) return { source_amount: null, source_unit: null };
+  const unit = b.source_unit || 'ml';
+  if (!SOURCE_UNITS.includes(unit)) throw bad(`unit: one of ${SOURCE_UNITS.join(', ')}`);
+  if (unit === 'pct' && amount > 100) throw bad('amount taken from the source: at most 100 %');
+  return { source_amount: amount, source_unit: unit };
+}
+
+// the new parent must not descend from this item
+function noLoop(db, item, parent) {
+  for (let cur = parent; cur; cur = cur.parent_id ? plain(q(db, 'SELECT * FROM item WHERE id = ?').get(cur.parent_id)) : null) {
+    if (cur.id === item.id) throw bad('That would make the item its own ancestor.');
+  }
 }
 
 function addActivity(db, itemId, a) {
@@ -389,22 +421,25 @@ function createItems(db, b) {
   const desc = str(b.description, 4000, 'description', { multiline: true });
   const tg = tags(b.tags);
   const note = str(b.note, 2000, 'note', { multiline: true });
+  const src = parent ? sourceAmount(b) : { source_amount: null, source_unit: null };
 
   let codes;
   if (b.code && count === 1) {
     const c = normCode(b.code);
     if (!CODE_RE.test(c)) throw bad('code: a letter, then letters/digits (G4)');
-    if (itemRow(db, c)) throw bad(`${c} already exists (codes are never reused)`, 'duplicate');
+    const holder = itemRow(db, c);
+    if (holder && !holder.deleted_at) throw bad(`${c} already exists`, 'duplicate');
     codes = [c];
   } else codes = nextCodes(db, type.prefix, count);
 
   return tx(db, () => {
     const made = [];
     for (const code of codes) {
+      takeCode(db, code);
       const id = Number(q(db, `INSERT INTO item (code, type_id, strain_id, parent_id, generation, status, location_id, recipe_id,
-                                 started_on, colonized_on, description, tags) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+                                 started_on, colonized_on, description, tags, source_amount, source_unit) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
         .run(code, type.id, strain ? strain.id : null, parent ? parent.id : null, generation, st, loc ? loc.id : null,
-          recipe ? recipe.id : null, started, st === 'colonized' ? started : null, desc, tg).lastInsertRowid);
+          recipe ? recipe.id : null, started, st === 'colonized' ? started : null, desc, tg, src.source_amount, src.source_unit).lastInsertRowid);
       addActivity(db, id, { day: started, time: null, kind: 'created', status_to: st, location_to: loc ? loc.id : null,
         related_item_id: parent ? parent.id : null, text: note });
       if (parent) addActivity(db, parent.id, { day: started, time: null, kind: 'child', related_item_id: id });
@@ -444,6 +479,32 @@ function changeStatus(db, code, b) {
   return tx(db, () => ({ activity_id: setStatus(db, item, st, { ...w, contam: cc, text }) }));
 }
 
+// an empty or planned item gets its mycelium: source, how much of it, strain, P#; the start date becomes this day
+function inoculate(db, code, b) {
+  const item = mustItem(db, code);
+  if (!['planned', 'empty'].includes(item.status)) throw bad(`${item.code} is not empty or planned.`, 'status');
+  const old = item.parent_id ? plain(q(db, 'SELECT * FROM item WHERE id = ?').get(item.parent_id)) : null;
+  const parent = 'parent' in b ? (b.parent ? mustItem(db, b.parent) : null) : old;
+  if (parent) noLoop(db, item, parent);
+  const strain = b.strain_id ? mustRef(db, 'strain', b.strain_id, 'strain')
+    : parent && parent.strain_id ? { id: parent.strain_id } : item.strain_id ? { id: item.strain_id } : null;
+  const generation = parent ? (parent.generation || 0) + 1
+    : num(b.generation, 'generation', { min: 0, max: 99, int: true, def: item.generation ?? (strain ? 1 : null) });
+  const src = parent ? sourceAmount(b) : { source_amount: null, source_unit: null };
+  const w = when(b);
+  const text = str(b.note, 2000, 'note', { multiline: true });
+  return tx(db, () => {
+    q(db, `UPDATE item SET parent_id = ?, strain_id = ?, generation = ?, started_on = ?, source_amount = ?, source_unit = ?,
+             status = 'colonizing', updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = ?`)
+      .run(parent ? parent.id : null, strain ? strain.id : null, generation, w.day, src.source_amount, src.source_unit, item.id);
+    const id = addActivity(db, item.id, { ...w, kind: 'status', status_from: item.status, status_to: 'colonizing',
+      related_item_id: parent ? parent.id : null, text });
+    if (parent && (!old || old.id !== parent.id)) addActivity(db, parent.id, { ...w, kind: 'child', related_item_id: item.id });
+    if (parent && bool(b.parent_used) && !FINISHED.has(parent.status)) setStatus(db, parent, 'used', { ...w, text: null });
+    return { activity_id: id };
+  });
+}
+
 function moveItem(db, code, b) {
   const item = mustItem(db, code);
   const loc = b.location_id ? mustRef(db, 'location', b.location_id, 'location') : null;
@@ -481,7 +542,7 @@ function addHarvest(db, code, b) {
     text: str(b.note, 2000, 'note', { multiline: true }) }), flush };
 }
 
-const ITEM_EDIT = ['type_id', 'strain_id', 'parent', 'generation', 'recipe_id', 'started_on', 'colonized_on', 'finished_on', 'description', 'tags'];
+const ITEM_EDIT = ['type_id', 'strain_id', 'parent', 'generation', 'source_amount', 'source_unit', 'recipe_id', 'started_on', 'colonized_on', 'finished_on', 'description', 'tags'];
 
 function editItem(db, code, b) {
   const item = mustItem(db, code);
@@ -490,15 +551,11 @@ function editItem(db, code, b) {
   if ('strain_id' in b) { const r = mustRef(db, 'strain', b.strain_id, 'strain'); next.strain_id = r ? r.id : null; }
   if ('parent' in b) {
     const p = b.parent ? mustItem(db, b.parent) : null;
-    if (p) {
-      // no loops: the new parent must not descend from this item
-      for (let cur = p; cur; cur = cur.parent_id ? plain(q(db, 'SELECT * FROM item WHERE id = ?').get(cur.parent_id)) : null) {
-        if (cur.id === item.id) throw bad('That would make the item its own ancestor.');
-      }
-    }
+    if (p) noLoop(db, item, p);
     next.parent_id = p ? p.id : null;
   }
   if ('generation' in b) next.generation = num(b.generation, 'generation', { min: 0, max: 99, int: true });
+  if ('source_amount' in b) Object.assign(next, sourceAmount(b));
   if ('recipe_id' in b) { const r = mustRef(db, 'recipe', b.recipe_id, 'recipe'); next.recipe_id = r ? r.id : null; }
   if ('started_on' in b) next.started_on = day(b.started_on, 'started_on');
   if ('colonized_on' in b) next.colonized_on = b.colonized_on ? day(b.colonized_on, 'colonized_on') : null;
@@ -517,11 +574,24 @@ function editItem(db, code, b) {
 
 function trashItem(db, code, restore = false) {
   const item = mustItem(db, code, { allowTrash: true });
-  if (!!item.deleted_at === !restore) return { ok: true };
+  if (!!item.deleted_at === !restore) return { ok: true, code: item.code };
+  if (!restore) {
+    return tx(db, () => {
+      q(db, 'UPDATE item SET deleted_at = ? WHERE id = ?').run(nowIso(), item.id);
+      addActivity(db, item.id, { day: localDate(), time: localTime(), kind: 'trash' });
+      return { ok: true, code: item.code };
+    });
+  }
+  // back under its own code if no item outside the trash has it now, otherwise under the next free one
+  const base = baseCode(item.code);
+  const holder = itemRow(db, base);
+  const prefix = (/^([A-Z]+)\d+$/.exec(base) || [])[1] || q(db, 'SELECT prefix FROM item_type WHERE id = ?').get(item.type_id).prefix;
+  const back = holder && holder.id !== item.id && !holder.deleted_at ? nextCodes(db, prefix, 1)[0] : base;
   return tx(db, () => {
-    q(db, 'UPDATE item SET deleted_at = ? WHERE id = ?').run(restore ? null : nowIso(), item.id);
-    addActivity(db, item.id, { day: localDate(), time: localTime(), kind: restore ? 'restore' : 'trash' });
-    return { ok: true };
+    takeCode(db, back, item.id);
+    q(db, "UPDATE item SET deleted_at = NULL, code = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = ?").run(back, item.id);
+    addActivity(db, item.id, { day: localDate(), time: localTime(), kind: 'restore', text: back !== base ? `${base} → ${back}` : null });
+    return { ok: true, code: back };
   });
 }
 
@@ -542,11 +612,15 @@ function photosOf(db, itemId) {
 function itemDetail(db, code) {
   const base = mustItem(db, code, { allowTrash: true });
   const item = plain(q(db, 'SELECT * FROM v_item WHERE id = ?').get(base.id));
-  const children = q(db, 'SELECT code, status, type_icon, strain_abbr, generation, deleted_at FROM v_item WHERE parent_id = ? ORDER BY id').all(item.id).map(plain);
+  const children = q(db, 'SELECT code, status, type_icon, strain_abbr, generation, source_amount, source_unit, deleted_at FROM v_item WHERE parent_id = ? ORDER BY id').all(item.id).map(plain);
+  // how much was taken from this item, per unit (children outside the trash)
+  const taken = q(db, `SELECT source_unit AS unit, SUM(source_amount) AS total, COUNT(*) AS n FROM item
+                        WHERE parent_id = ? AND deleted_at IS NULL AND source_amount IS NOT NULL GROUP BY source_unit ORDER BY n DESC`).all(item.id).map(plain);
   const photos = photosOf(db, item.id);
   const byAct = new Map();
   for (const p of photos) { if (!byAct.has(p.activity_id)) byAct.set(p.activity_id, []); byAct.get(p.activity_id).push(p); }
-  const activity = q(db, `SELECT a.*, lf.name AS location_from_name, lt.name AS location_to_name, r.code AS related_code
+  const activity = q(db, `SELECT a.*, lf.name AS location_from_name, lt.name AS location_to_name, r.code AS related_code,
+                                 r.source_amount AS related_amount, r.source_unit AS related_unit
                             FROM activity a
                             LEFT JOIN location lf ON lf.id = a.location_from
                             LEFT JOIN location lt ON lt.id = a.location_to
@@ -555,7 +629,7 @@ function itemDetail(db, code) {
     .map((a) => ({ ...plain(a), photos: byAct.get(a.id) || [] }));
   const lastFlush = q(db, "SELECT MAX(flush) m FROM activity WHERE item_id = ? AND kind = 'harvest'").get(item.id).m || 0;
   const estimate = item.colonize_days && ['colonizing', 'watch', 'planned'].includes(item.status) ? addDays(item.started_on, item.colonize_days) : null;
-  return { item, children, photos, activity, next_flush: lastFlush + 1, estimate, age_days: daysBetween(item.started_on, item.finished_on || localDate()) };
+  return { item, children, taken, photos, activity, next_flush: lastFlush + 1, estimate, age_days: daysBetween(item.started_on, item.finished_on || localDate()) };
 }
 
 /* ---------------------------------------------------------------- photos */
@@ -631,7 +705,7 @@ function listHarvests(db) {
 function bootstrap(db) {
   const types = q(db, `SELECT t.*, (SELECT COUNT(*) FROM item i WHERE i.type_id = t.id AND i.deleted_at IS NULL) AS item_count
                          FROM item_type t WHERE t.deleted_at IS NULL ORDER BY t.sort, t.id`).all().map(plain);
-  for (const t of types) t.next_code = nextCodes(db, t.prefix, 1)[0];
+  for (const t of types) { t.next_codes = nextCodes(db, t.prefix, 50); t.next_code = t.next_codes[0]; }
   const strains = q(db, `SELECT s.*, (SELECT COUNT(*) FROM item i WHERE i.strain_id = s.id AND i.deleted_at IS NULL
                            AND i.status NOT IN ('used', 'gifted', 'contaminated', 'failed')) AS active_count
                            FROM strain s WHERE s.deleted_at IS NULL ORDER BY s.name COLLATE NOCASE`).all().map((r) => decodeRow('strain', plain(r)));
@@ -646,7 +720,7 @@ function bootstrap(db) {
   return {
     version: VERSION, today: localDate(), settings: getSettings(db), types, strains, locations, recipes,
     tags: [...tagSet.values()].sort((a, b) => a.localeCompare(b, 'hr', { numeric: true })),
-    statuses: STATUSES, finished: [...FINISHED], contam: CONTAM, units: UNITS, icons: ICONS,
+    statuses: STATUSES, finished: [...FINISHED], contam: CONTAM, units: UNITS, source_units: SOURCE_UNITS, icons: ICONS,
   };
 }
 
@@ -751,10 +825,10 @@ function toCsv(rows) {
 }
 
 module.exports = {
-  DomainError, STATUSES, FINISHED, CONTAM, UNITS, ICONS, EXPORT_TABLES, VERSION, DEFAULT_SETTINGS,
+  DomainError, STATUSES, FINISHED, CONTAM, UNITS, SOURCE_UNITS, ICONS, EXPORT_TABLES, VERSION, DEFAULT_SETTINGS,
   localDate, localTime, isDate, daysBetween, addDays, getSettings, putSettings,
   createEntity, updateEntity, trashEntity, getEntity,
-  nextCodes, itemRow, mustItem, listItems, createItems, changeStatus, moveItem, addNote, addHarvest, editItem, trashItem,
+  nextCodes, itemRow, mustItem, listItems, createItems, changeStatus, inoculate, moveItem, addNote, addHarvest, editItem, trashItem,
   markLabelled, itemDetail, addPhoto, photoByUid, hidePhoto,
   adjustSupply, listSupplies, supplyDetail, listRecipes, listVendors, listHarvests,
   bootstrap, trashList, locationDetail, analytics, exportTable, toCsv, ITEM_EDIT,

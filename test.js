@@ -118,6 +118,7 @@ async function main() {
       ...words(grab(src['catalog.js'], /const PERIODS = \[([^\]]*)\]/)).map((k) => 'period_' + k),
       ...D.ITEM_EDIT.map((k) => 'fld_' + k), ...['start', 'adjust', 'recipe'].map((k) => 'mv_' + k),
       ...D.STATUSES.map((k) => 'st_' + k), ...D.CONTAM.map((k) => 'cc_' + k), ...D.UNITS.map((k) => 'unit_' + k),
+      ...D.SOURCE_UNITS.map((k) => 'unit_' + k), 'fld_code',
       ...['created', 'move', 'harvest', 'child', 'edit', 'photo', 'trash', 'restore'].map((k) => 'log_' + k), 'freshCap', 'dryCap',
     ];
     const missing = keys.filter((k) => !hasKey(k));
@@ -342,7 +343,7 @@ async function main() {
       assert.ok(g3.activity.some((a) => a.kind === 'child' && a.related_code === 'S2'));
       assert.strictEqual((await C.get('/api/bootstrap')).types.find((x) => x.prefix === 'S').next_code, 'S3');
     });
-    await check('create: a chosen code is used once and never reused; finished statuses are refused', async () => {
+    await check('create: a chosen code is taken once, the next code fills the lowest gap; finished statuses are refused', async () => {
       const cType = B.types.find((x) => x.prefix === 'C');
       const r = await C.post('/api/items', { type_id: cType.id, strain_id: B.strains.find((s) => s.abbr === 'HE').id, code: 'c9', started_on: today });
       assert.deepStrictEqual(r.codes, ['C9']);
@@ -350,7 +351,7 @@ async function main() {
       assert.strictEqual(dup.status, 400);
       const fin = await C.raw('POST', '/api/items', { body: { type_id: cType.id, status: 'used' } });
       assert.strictEqual(fin.status, 400);
-      assert.strictEqual((await C.get('/api/bootstrap')).types.find((x) => x.prefix === 'C').next_code, 'C10');
+      assert.strictEqual((await C.get('/api/bootstrap')).types.find((x) => x.prefix === 'C').next_code, 'C4');
     });
     await check('recipes subtract tracked supplies ×N and log every stock move; untracked ones are left alone', async () => {
       const jar = await C.post('/api/supply', { name: 'Test staklenka', unit: 'kom', quantity: 10, low_level: 4, low_warn: true });
@@ -431,6 +432,38 @@ async function main() {
       assert.deepStrictEqual([c9.status, c9.finished_on], ['used', today]);
     });
 
+    await check('inoculate: an empty item gets its source, the amount taken, strain and P#; the source sums what was taken', async () => {
+      const gType = B.types.find((x) => x.prefix === 'G');
+      const code = (await C.post('/api/items', { type_id: gType.id, status: 'empty', started_on: dayOffset(-3) })).codes[0];
+      let d = await C.get(`/api/items/${code}`);
+      assert.deepStrictEqual([d.item.status, d.item.parent_code, d.item.strain_id], ['empty', null, null]);
+      for (const body of [{ parent: 'L1', source_amount: 120, source_unit: 'pct' }, { parent: 'L1', source_amount: 2, source_unit: 'cup' }, { parent: code }]) {
+        assert.strictEqual((await C.raw('POST', `/api/items/${code}/inoculate`, { body })).status, 400, JSON.stringify(body));
+      }
+      await C.post(`/api/items/${code}/inoculate`, { parent: 'l1', source_amount: '5,5', source_unit: 'ml', day: today, time: '16:00', note: 'iz LC' });
+      d = await C.get(`/api/items/${code}`);
+      assert.deepStrictEqual([d.item.status, d.item.parent_code, d.item.generation, d.item.strain_abbr, d.item.source_amount, d.item.source_unit, d.item.started_on],
+        ['colonizing', 'L1', 3, 'PO', 5.5, 'ml', today]);
+      const ev = d.activity[0];
+      assert.deepStrictEqual([ev.kind, ev.status_from, ev.status_to, ev.related_code, ev.text, ev.time], ['status', 'empty', 'colonizing', 'L1', 'iz LC', '16:00']);
+      assert.strictEqual((await C.raw('POST', `/api/items/${code}/inoculate`, { body: { parent: 'L1' } })).status, 400, 'inoculated twice');
+      let l1 = await C.get('/api/items/L1');
+      assert.ok(l1.activity.some((a) => a.kind === 'child' && a.related_code === code && a.related_amount === 5.5 && a.related_unit === 'ml'));
+      assert.deepStrictEqual(l1.taken, [{ unit: 'ml', total: 5.5, n: 1 }]);
+      const two = await C.post('/api/items', { type_id: gType.id, parent: 'L1', count: 2, source_amount: 10, source_unit: 'ml', started_on: today });
+      l1 = await C.get('/api/items/L1');
+      assert.deepStrictEqual(l1.taken, [{ unit: 'ml', total: 25.5, n: 3 }]);
+      await C.json('PATCH', `/api/items/${two.codes[0]}`, { source_amount: 12, source_unit: 'ml' });
+      const e = await C.get(`/api/items/${two.codes[0]}`);
+      assert.strictEqual(e.item.source_amount, 12);
+      assert.ok(e.activity.some((a) => a.kind === 'edit' && a.text === 'source_amount'));
+      const emp = (await C.post('/api/items', { type_id: gType.id, status: 'empty', started_on: today })).codes[0];
+      await C.post(`/api/items/${emp}/inoculate`, { parent: 'U10', source_amount: 100, source_unit: 'pct', parent_used: true, day: today });
+      const u10 = (await C.get('/api/items/U10')).item;
+      assert.deepStrictEqual([u10.status, u10.finished_on], ['used', today], 'the source is marked used up');
+      assert.strictEqual((await C.get(`/api/items/${emp}`)).item.strain_id, u10.strain_id);
+    });
+
     const jpeg = (tag) => Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.from(`spora-test-${tag}`), Buffer.from([0xff, 0xd9])]);
     let photoUid = null;
     await check('photos: the first makes a log entry, the next joins it; served to the logged-in user only', async () => {
@@ -478,14 +511,36 @@ async function main() {
       const tr = await C.get('/api/trash');
       assert.deepStrictEqual([tr.items.map((x) => x.code), tr.strains.map((x) => x.abbr), tr.supplies.map((x) => x.name)], [['M5'], ['TS'], ['Test raž']]);
       const m5 = await C.get('/api/items/M5');
-      assert.ok(m5.item.deleted_at, 'a trashed item can still be opened (from its QR)');
-      assert.strictEqual((await C.post('/api/items', { type_id: B.types.find((x) => x.prefix === 'M').id })).codes[0], 'M6', 'a code in the trash is not reused');
-      await C.post('/api/items/M5/restore');
+      assert.ok(m5.item.deleted_at, 'a trashed item can still be opened (from its QR) while nobody took its code');
+      const r = await C.post('/api/items/M5/restore');
+      assert.strictEqual(r.code, 'M5');
       await C.post(`/api/strain/${strain.id}/restore`);
       assert.ok((await C.get('/api/items?scope=all')).items.some((x) => x.code === 'M5'));
       assert.ok((await C.get('/api/bootstrap')).strains.some((s) => s.abbr === 'TS'));
       const again = await C.get('/api/items/M5');
-      assert.deepStrictEqual(again.activity.slice(0, 2).map((a) => a.kind), ['restore', 'trash']);
+      assert.deepStrictEqual(again.activity.slice(0, 2).map((a) => [a.kind, a.text]), [['restore', null], ['trash', null]]);
+    });
+    await check('a code in the trash goes to the next new item; restored, the old item gets the next free code', async () => {
+      const mType = B.types.find((x) => x.prefix === 'M');
+      for (const c of ['M4', 'M5']) await C.post(`/api/items/${c}/trash`);
+      const next = (await C.get('/api/bootstrap')).types.find((x) => x.prefix === 'M').next_codes;
+      assert.deepStrictEqual(next.slice(0, 3), ['M4', 'M5', 'M6']);
+      assert.strictEqual(next.length, 50);
+      assert.deepStrictEqual((await C.post('/api/items', { type_id: mType.id, count: 3, started_on: today })).codes, ['M4', 'M5', 'M6']);
+      const tr = (await C.get('/api/trash')).items.map((x) => x.code);
+      assert.ok(tr.length === 2 && tr.every((c) => /^M[45]~\d+$/.test(c)), tr.join(', '));
+      const old = await C.get(`/api/items/${tr.find((c) => c.startsWith('M4~'))}`);
+      assert.ok(old.item.deleted_at);
+      assert.deepStrictEqual([old.activity[0].kind, old.activity[0].text], ['edit', 'code']);
+      assert.strictEqual((await C.get('/api/items/M4')).item.deleted_at, null, '/c/M4 now opens the new item');
+      const r = await C.post(`/api/items/${old.item.code}/restore`);
+      assert.strictEqual(r.code, 'M7');
+      const back = await C.get('/api/items/M7');
+      assert.deepStrictEqual([back.item.id, back.activity[0].kind, back.activity[0].text], [old.item.id, 'restore', 'M4 → M7']);
+      await C.post('/api/items/M6/trash');
+      assert.deepStrictEqual((await C.post('/api/items', { type_id: mType.id, code: 'm6', started_on: today })).codes, ['M6'], 'a typed code held by a trashed item is free');
+      assert.strictEqual((await C.raw('POST', '/api/items', { body: { type_id: mType.id, code: 'M6' } })).status, 400);
+      assert.strictEqual((await C.post('/api/items/M6/restore')).code, 'M6', 'restoring a live item changes nothing');
     });
     await check('strain colonization days override the type default in the estimate', async () => {
       const po = B.strains.find((s) => s.abbr === 'PO');

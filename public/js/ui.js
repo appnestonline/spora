@@ -61,6 +61,7 @@ const P = {
   edit: 'M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4',
   bin: 'M4 7h16M9.5 7V4.5h5V7M6.5 7l1 13h9l1-13',
   restore: 'M9 14 4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3',
+  inoc: 'M14 3l7 7M17.5 6.5l-9 9a2 2 0 0 1-2.8 0l-1.2-1.2a2 2 0 0 1 0-2.8l9-9M8.5 9.5l2 2M11.5 6.5l2 2M5 19l-2 2',
   print: 'M7 9V3h10v6M7 17H4v-7h16v7h-3M7 14h10v7H7z',
   search: 'M10.5 17a6.5 6.5 0 1 0 0-13 6.5 6.5 0 0 0 0 13zM15.5 15.5 20 20',
   data: 'M4 6c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3zM4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3',
@@ -394,6 +395,32 @@ export const strainById = (id) => S.boot.strains.find((x) => x.id === Number(id)
 export const locationById = (id) => S.boot.locations.find((x) => x.id === Number(id));
 export const tagList = (s) => String(s || '').split(',').map((x) => x.trim()).filter(Boolean);
 export const enc = encodeURIComponent;
+// a trashed item whose code went to a new item is stored as G1~5; people see G1
+export const shownCode = (c) => String(c || '').replace(/~\d+$/, '');
+export const isReleased = (c) => /~\d+$/.test(String(c || ''));
+// "G4–G6" for a run, "G2, G5, G6" when codes freed by the trash fill the gaps
+export function codeList(codes) {
+  const nums = codes.map((c) => Number((/(\d+)$/.exec(c) || [])[1]));
+  const run = codes.length > 1 && nums.every((n, i) => i === 0 || n === nums[i - 1] + 1);
+  if (run) return `${codes[0]}–${codes[codes.length - 1]}`;
+  return codes.length > 6 ? `${codes.slice(0, 5).join(', ')}, … ${codes[codes.length - 1]}` : codes.join(', ');
+}
+// 5 ml, 2 kom, 25 %
+export const fmtAmount = (n, unit) => (n ? `${fmtNum(n)} ${t('unit_' + unit)}` : '');
+// "taken from the source": a number and a unit; the last unit used is remembered
+export function amountInput({ amount = null, unit = null } = {}) {
+  const num = input({ type: 'text', inputmode: 'decimal', placeholder: '5', class: 'inp inp-num', value: amount ? fmtNum(amount, 3) : '' });
+  const sel = select(S.boot.source_units.map((u) => ({ value: u, label: t('unit_' + u) })), { value: unit || store.get('srcUnit') || 'ml', class: 'inp inp-unit' });
+  sel.addEventListener('change', () => store.set('srcUnit', sel.value));
+  return {
+    el: h('div', { class: 'row-2 row-center-v' }, num, sel),
+    get() {
+      const n = numVal(num);
+      if (n !== null && (Number.isNaN(n) || n < 0)) throw new Error(t('errNumber', t('sourceAmount')));
+      return { source_amount: n || null, source_unit: n ? sel.value : null };
+    },
+  };
+}
 
 export function relDays(days) {
   if (days === null || days === undefined) return t('never');

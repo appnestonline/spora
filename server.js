@@ -388,6 +388,7 @@ route('POST', /^\/api\/items$/, J((c, b) => D.createItems(db, b)));
 route('GET', /^\/api\/items\/([^/]+)$/, G((c) => D.itemDetail(db, P(c, 1))));
 route('PATCH', /^\/api\/items\/([^/]+)$/, J((c, b) => D.editItem(db, P(c, 1), b)));
 route('POST', /^\/api\/items\/([^/]+)\/status$/, J((c, b) => D.changeStatus(db, P(c, 1), b)));
+route('POST', /^\/api\/items\/([^/]+)\/inoculate$/, J((c, b) => D.inoculate(db, P(c, 1), b)));
 route('POST', /^\/api\/items\/([^/]+)\/move$/, J((c, b) => D.moveItem(db, P(c, 1), b)));
 route('POST', /^\/api\/items\/([^/]+)\/note$/, J((c, b) => D.addNote(db, P(c, 1), b)));
 route('POST', /^\/api\/items\/([^/]+)\/harvest$/, J((c, b) => D.addHarvest(db, P(c, 1), b)));

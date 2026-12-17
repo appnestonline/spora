@@ -40,7 +40,12 @@ const I18N = {
     activeByType: 'Aktivno po tipu', planMany: 'Planiraj više',
 
     // new item
-    newItem: 'Nova stavka', newChildOf: 'Nova iz {0}', parentHint: 'Šifra izvora, npr. C3', parentUsed: 'Roditelj je potrošen (označi kao iskorišten)',
+    newItem: 'Nova stavka', newChildOf: 'Nova iz {0}', parentHint: 'Šifra izvora, npr. C3', parentUsed: 'Izvor je potrošen do kraja (označi ga kao iskorišten)',
+    source: 'Izvor', sourceHint: 'Šifra stavke iz koje je micelij, npr. L1. Prazno ako izvor nije u aplikaciji.',
+    sourceAmount: 'Uzeto iz izvora', sourceAmountHint: 'Koliko je izvora otišlo u ovu stavku. Može ostati prazno.', perItem: 'Količina po stavci.',
+    takenFrom: 'Potrošeno', actInoculate: 'Inokuliraj', inoculateX: 'Inokulacija {0}', inoculatedToast: 'Inokulirano: {0}',
+    inoculateHint: 'Status postaje Kolonizira, a datum početka postaje dan inokulacije.',
+    codeReleased: 'Šifru {0} sada ima nova stavka - vraćena dobiva sljedeću slobodnu.', restoredAs: 'Vraćeno kao {0}', codeTakenShort: 'šifra zauzeta',
     howMany: 'Koliko', code: 'Šifra', startedOn: 'Datum početka', recipe: 'Recept', noRecipe: '- bez recepta -',
     recipeTimes: 'Oduzmi sa zaliha', recipeTimesHint: '× recept (0 = ništa ne oduzimaj)', made: 'Stvoreno: {0}', printLabelsBtn: 'Naljepnice',
 
@@ -57,9 +62,10 @@ const I18N = {
     log_created: 'Stvoreno', log_move: 'Premješteno', log_harvest: 'Berba #{0}', log_child: 'Nova stavka iz ove:', log_edit: 'Uređeno:', log_photo: 'Fotografija',
     log_trash: 'Premješteno u smeće', log_restore: 'Vraćeno iz smeća',
     editX: 'Uredi {0}', codeFixed: 'Šifra se ne mijenja - već je na naljepnici.', toTrash: 'U smeće',
-    trashQ: '{0} u smeće?', trashNote: 'Ništa se ne briše: sve se može vratiti iz Postavke → Smeće.', trashed: '{0} je u smeću', restored: 'Vraćeno: {0}',
+    trashQ: '{0} u smeće?', trashNote: 'Ništa se ne briše: sve se može vratiti iz Postavke → Smeće. Šifru u međuvremenu može dobiti nova stavka.', trashed: '{0} je u smeću', restored: 'Vraćeno: {0}',
     fld_type_id: 'tip', fld_strain_id: 'soj', fld_parent: 'roditelj', fld_generation: 'generacija', fld_recipe_id: 'recept', fld_started_on: 'datum početka',
     fld_colonized_on: 'kolonizirano', fld_finished_on: 'završeno', fld_description: 'opis', fld_tags: 'oznake',
+    fld_source_amount: 'uzeto iz izvora', fld_source_unit: 'jedinica izvora', fld_code: 'šifra dana novoj stavci',
 
     // statuses and contamination
     st_planned: 'Planirano', st_empty: 'Prazno', st_colonizing: 'Kolonizira', st_colonized: 'Kolonizirano', st_fruiting: 'Plodi', st_stored: 'U pohrani',
@@ -94,7 +100,7 @@ const I18N = {
     startQty: 'Početna količina', lowLevel: 'Upozori ispod', lowWarn: 'Upozorenje uključeno', reorderLink: 'Poveznica za narudžbu', costPerUnit: 'Cijena po jedinici (€)',
     adjustQty: 'Promijeni količinu', adjustNotePh: 'npr. kupljeno, potrošeno, prebrojano', setTo: 'Postavi na', reorder: 'Naruči', stockHistory: 'Povijest količine',
     mv_start: 'početno stanje', mv_adjust: 'ručno', mv_recipe: 'recept',
-    unit_g: 'g', unit_kg: 'kg', unit_ml: 'ml', unit_l: 'l', unit_kom: 'kom',
+    unit_g: 'g', unit_kg: 'kg', unit_ml: 'ml', unit_l: 'l', unit_kom: 'kom', unit_pct: '%',
     noVendors: 'Još nema dobavljača.', vendorName: 'Naziv dobavljača', website: 'Web stranica',
     noRecipes: 'Još nema recepata.', newRecipe: 'Novi recept', recipesHint: 'Sastojci povezani sa zalihama oduzimaju se kad stvoriš stavku s tim receptom.',
     anyType: '- bilo koji tip -', forType: 'Za tip', yields: 'Daje', ingredients: 'Sastojci', addIngredient: 'Dodaj sastojak', notInStock: '- nije na zalihama -',
@@ -128,7 +134,7 @@ const I18N = {
     trashTypeNote: 'Moguće samo kad tip više ne koristi nijedna stavka (osim onih u smeću).',
     photosHint: 'Fotografije se smanjuju u pregledniku prije slanja (EXIF i GPS se uklanjaju).',
     photoMaxPx: 'Najveća strana (px)', photoThumbPx: 'Sličica (px)', photoQuality: 'JPEG kvaliteta',
-    trashHint: 'Ništa se ne briše trajno. Sve što je ovdje može se vratiti.', trashEmpty: 'Smeće je prazno.', trashedOn: 'u smeću od {0}', items: 'Stavke',
+    trashHint: 'Ništa se ne briše trajno. Sve što je ovdje može se vratiti. Šifru stavke iz smeća može dobiti nova stavka; vraćena tada dobiva sljedeću slobodnu.', trashEmpty: 'Smeće je prazno.', trashedOn: 'u smeću od {0}', items: 'Stavke',
     backupZip: 'Sigurnosna kopija (ZIP)', backupSub: 'Baza + sve fotografije', exportCsv: 'Izvoz CSV', exportCsvSub: 'Jedna datoteka po tablici, za Excel',
     exportJson: 'Izvoz JSON', exportJsonSub: 'Sve tablice u jednoj datoteci',
     backupHelp1: 'Sigurnosna kopija sadrži cijelu bazu i fotografije. Vraća se na serveru: node admin.js restore <zip>.',
@@ -167,7 +173,12 @@ const I18N = {
 
     activeByType: 'Active by type', planMany: 'Plan several',
 
-    newItem: 'New item', newChildOf: 'New from {0}', parentHint: 'Source code, e.g. C3', parentUsed: 'Parent is used up (mark it used)',
+    newItem: 'New item', newChildOf: 'New from {0}', parentHint: 'Source code, e.g. C3', parentUsed: 'The source is used up completely (mark it used)',
+    source: 'Source', sourceHint: 'Code of the item the mycelium came from, e.g. L1. Leave empty if the source is not in the app.',
+    sourceAmount: 'Taken from the source', sourceAmountHint: 'How much of the source went into this item. Can stay empty.', perItem: 'Amount per item.',
+    takenFrom: 'Taken so far', actInoculate: 'Inoculate', inoculateX: 'Inoculate {0}', inoculatedToast: 'Inoculated {0}',
+    inoculateHint: 'The status becomes Colonizing and the start date becomes the inoculation day.',
+    codeReleased: 'A new item now has its code {0} - restored, it gets the next free one.', restoredAs: 'Restored as {0}', codeTakenShort: 'code taken',
     howMany: 'How many', code: 'Code', startedOn: 'Start date', recipe: 'Recipe', noRecipe: '- no recipe -',
     recipeTimes: 'Subtract from stock', recipeTimesHint: '× recipe (0 = subtract nothing)', made: 'Created {0}', printLabelsBtn: 'Labels',
 
@@ -183,9 +194,10 @@ const I18N = {
     log_created: 'Created', log_move: 'Moved', log_harvest: 'Harvest #{0}', log_child: 'New item from this one:', log_edit: 'Edited:', log_photo: 'Photo',
     log_trash: 'Moved to trash', log_restore: 'Restored from trash',
     editX: 'Edit {0}', codeFixed: 'The code never changes - it is already on the label.', toTrash: 'Move to trash',
-    trashQ: 'Move {0} to the trash?', trashNote: 'Nothing is deleted: everything can be restored from Settings → Trash.', trashed: '{0} moved to trash', restored: 'Restored {0}',
+    trashQ: 'Move {0} to the trash?', trashNote: 'Nothing is deleted: everything can be restored from Settings → Trash. Meanwhile a new item may take its code.', trashed: '{0} moved to trash', restored: 'Restored {0}',
     fld_type_id: 'type', fld_strain_id: 'strain', fld_parent: 'parent', fld_generation: 'generation', fld_recipe_id: 'recipe', fld_started_on: 'start date',
     fld_colonized_on: 'colonized', fld_finished_on: 'finished', fld_description: 'description', fld_tags: 'tags',
+    fld_source_amount: 'taken from source', fld_source_unit: 'source unit', fld_code: 'code given to a new item',
 
     st_planned: 'Planned', st_empty: 'Empty', st_colonizing: 'Colonizing', st_colonized: 'Colonized', st_fruiting: 'Fruiting', st_stored: 'Stored',
     st_watch: 'Watch', st_used: 'Used', st_gifted: 'Gifted', st_contaminated: 'Contaminated', st_failed: 'Failed',
@@ -214,7 +226,7 @@ const I18N = {
     startQty: 'Starting quantity', lowLevel: 'Warn below', lowWarn: 'Warning on', reorderLink: 'Reorder link', costPerUnit: 'Cost per unit (€)',
     adjustQty: 'Adjust quantity', adjustNotePh: 'e.g. bought, used, counted', setTo: 'Set to', reorder: 'Reorder', stockHistory: 'Stock history',
     mv_start: 'starting stock', mv_adjust: 'manual', mv_recipe: 'recipe',
-    unit_g: 'g', unit_kg: 'kg', unit_ml: 'ml', unit_l: 'l', unit_kom: 'pcs',
+    unit_g: 'g', unit_kg: 'kg', unit_ml: 'ml', unit_l: 'l', unit_kom: 'pcs', unit_pct: '%',
     noVendors: 'No vendors yet.', vendorName: 'Vendor name', website: 'Website',
     noRecipes: 'No recipes yet.', newRecipe: 'New recipe', recipesHint: 'Ingredients linked to supplies are subtracted when you create an item with the recipe.',
     anyType: '- any type -', forType: 'For type', yields: 'Yields', ingredients: 'Ingredients', addIngredient: 'Add ingredient', notInStock: '- not in supplies -',
@@ -245,7 +257,7 @@ const I18N = {
     trashTypeNote: 'Only possible once no item (outside the trash) uses this type.',
     photosHint: 'Photos are resized in the browser before upload (EXIF and GPS are dropped).',
     photoMaxPx: 'Longest side (px)', photoThumbPx: 'Thumbnail (px)', photoQuality: 'JPEG quality',
-    trashHint: 'Nothing is ever deleted for good. Everything here can be restored.', trashEmpty: 'The trash is empty.', trashedOn: 'in trash since {0}', items: 'Items',
+    trashHint: 'Nothing is ever deleted for good. Everything here can be restored. A new item may take the code of an item in the trash; restored, that one gets the next free code.', trashEmpty: 'The trash is empty.', trashedOn: 'in trash since {0}', items: 'Items',
     backupZip: 'Backup (ZIP)', backupSub: 'Database + all photos', exportCsv: 'Export CSV', exportCsvSub: 'One file per table, for Excel',
     exportJson: 'Export JSON', exportJsonSub: 'All tables in one file',
     backupHelp1: 'The backup holds the whole database and the photos. Restore it on the server: node admin.js restore <zip>.',

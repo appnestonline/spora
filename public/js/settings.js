@@ -187,7 +187,12 @@ route('/settings/photos', async () => {
 route('/settings/trash', async () => {
   const d = await api('/api/trash');
   const restore = async (url, name) => {
-    try { await post(url); await loadBoot(); toast(t('restored', name)); refresh(); } catch (e) { fail(e); }
+    try {
+      const r = await post(url);
+      await loadBoot();
+      toast(r.code && r.code !== name.split(' · ')[0] ? t('restoredAs', r.code) : t('restored', name));
+      refresh();
+    } catch (e) { fail(e); }
   };
   const group = (title, rows, label, url) => (rows.length ? h('section', { class: 'sec' }, h('h2', { class: 'sec-title', text: `${title} · ${rows.length}` }),
     h('div', { class: 'list' }, ...rows.map((r) => h('div', { class: 'irow' },
@@ -197,7 +202,7 @@ route('/settings/trash', async () => {
   return h('div', { class: 'view' }, head(t('trash'), { backTo: '/settings', backLabel: t('navSettings') }),
     h('p', { class: 'muted small', text: t('trashHint') }),
     any ? null : h('p', { class: 'muted center pad', text: t('trashEmpty') }),
-    group(t('items'), d.items, (r) => [r.code, r.strain_abbr].filter(Boolean).join(' · '), (r) => `/api/items/${enc(r.code)}/restore`),
+    group(t('items'), d.items, (r) => [r.code.replace(/~\d+$/, ''), r.strain_abbr, /~\d+$/.test(r.code) ? t('codeTakenShort') : null].filter(Boolean).join(' · '), (r) => `/api/items/${enc(r.code)}/restore`),
     group(t('navStrains'), d.strains, (r) => r.name, (r) => `/api/strain/${r.id}/restore`),
     group(t('navLocations'), d.locations, (r) => r.name, (r) => `/api/location/${r.id}/restore`),
     group(t('tabSupplies'), d.supplies, (r) => r.name, (r) => `/api/supply/${r.id}/restore`),

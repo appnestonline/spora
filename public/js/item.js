@@ -1,10 +1,10 @@
-/* Spora - one item: header, actions (photo, note, status, move, child, harvest, label, edit), photos, the log. */
+/* Spora - one item: header, actions (photo, note, status, move, child or inoculate, harvest, label, edit), photos, the log. */
 
 import {
   h, icon, typeIcon, link, api, post, patch, route, go, back, refresh, S, store, toast, fail, buzz, sheet, confirmSheet,
   chips, field, input, textarea, select, whenPicker, head, symEl, statusChip, itemTypeName, typeName,
   locationById, isFinished, tagList, fmtDate, fmtDateShort, fmtTime, fmtNum, t, enc, loadBoot,
-  capturePhotos, thumbUrl, viewPhotos, numVal,
+  capturePhotos, thumbUrl, viewPhotos, numVal, toggle, shownCode, isReleased, fmtAmount, amountInput,
 } from './ui.js';
 
 const ACTIVE = ['planned', 'empty', 'colonizing', 'colonized', 'fruiting', 'stored', 'watch'];
@@ -97,6 +97,47 @@ function noteSheet(it) {
   });
 }
 
+// an empty or planned item gets its mycelium: from which source, how much of it, is the source used up
+function inoculateSheet(it) {
+  return sheet(t('inoculateX', it.code), (close) => {
+    const B = S.boot;
+    const parentIn = input({ type: 'text', value: shownCode(it.parent_code), maxlength: 12, autocapitalize: 'characters', placeholder: 'L1', class: 'inp code-inp' });
+    const strainSel = select(B.strains.map((x) => ({ value: x.id, label: `${x.abbr} · ${x.name}` })), { value: it.strain_id || '', empty: t('noStrainOpt') });
+    const amount = amountInput({ amount: it.source_amount, unit: it.source_unit });
+    const used = toggle(t('parentUsed'), false);
+    const srcBox = h('div', { class: 'stack', hidden: !it.parent_code },
+      h('div', { class: 'field' }, h('span', { text: t('sourceAmount') }), amount.el, h('small', { class: 'hint', text: t('sourceAmountHint') })), used.el);
+    const note = textarea({ rows: 2, placeholder: t('notePh') });
+    const when = whenPicker();
+    parentIn.addEventListener('change', async () => {
+      const c = parentIn.value.trim().toUpperCase();
+      parentIn.value = c;
+      srcBox.hidden = !c;
+      if (!c) return;
+      try { const pr = (await api(`/api/items/${enc(c)}`)).item; if (pr.strain_id) strainSel.value = String(pr.strain_id); } catch (e) { fail(e); }
+    });
+    return h('form', { class: 'stack', onsubmit: async (e) => {
+      e.preventDefault();
+      try {
+        const src = parentIn.value.trim();
+        await post(`/api/items/${enc(it.code)}/inoculate`, {
+          parent: src || null, strain_id: strainSel.value || null, parent_used: !!src && used.input.checked,
+          ...(src ? amount.get() : {}), note: note.value, ...when.get(),
+        });
+        buzz(20);
+        toast(t('inoculatedToast', it.code));
+        close(true);
+      } catch (err) { fail(err); }
+    } },
+    h('p', { class: 'muted small', text: t('inoculateHint') }),
+    field(t('source'), parentIn, t('sourceHint')),
+    srcBox,
+    field(t('strain'), strainSel),
+    field(t('note'), note), field(t('when'), when.el),
+    h('button', { type: 'submit', class: 'btn btn-primary btn-lg btn-block', text: t('actInoculate') }));
+  });
+}
+
 function harvestSheet(it, nextFlush) {
   return sheet(t('logHarvest'), (close) => {
     const flush = input({ type: 'number', inputmode: 'numeric', min: 1, max: 99, value: String(nextFlush) });
@@ -125,16 +166,19 @@ function harvestSheet(it, nextFlush) {
 
 function logLine(a, it) {
   const st = (s) => h('span', { class: 'log-st' }, symEl(s), t('st_' + s));
-  const codeLink = (c) => (c ? link(`/c/${enc(c)}`, { class: 'code-link', text: c }) : null);
+  const codeLink = (c) => (c ? link(`/c/${enc(c)}`, { class: 'code-link', text: shownCode(c) }) : null);
+  const amt = (n, u) => (n ? h('span', { class: 'pill', text: fmtAmount(n, u) }) : null);
+  const fromSrc = a.related_code ? h('span', {}, ` ${t('fromParent')} `, codeLink(a.related_code)) : null;
   switch (a.kind) {
-    case 'created': return [h('strong', { text: t('log_created') }), a.related_code ? h('span', {}, ` ${t('fromParent')} `, codeLink(a.related_code)) : null,
+    case 'created': return [h('strong', { text: t('log_created') }), fromSrc, a.related_code ? amt(it.source_amount, it.source_unit) : null,
       a.status_to ? st(a.status_to) : null, a.location_to_name ? h('span', { class: 'muted', text: a.location_to_name }) : null];
-    case 'status': return [st(a.status_from), h('span', { class: 'muted', text: '→' }), st(a.status_to), a.contam ? h('span', { class: 'cc cc-bad', text: a.contam === 'UNKNOWN' ? '?' : a.contam, title: t('cc_' + a.contam) }) : null];
+    case 'status': return [st(a.status_from), h('span', { class: 'muted', text: '→' }), st(a.status_to), a.contam ? h('span', { class: 'cc cc-bad', text: a.contam === 'UNKNOWN' ? '?' : a.contam, title: t('cc_' + a.contam) }) : null,
+      fromSrc, a.related_code ? amt(it.source_amount, it.source_unit) : null];
     case 'move': return [h('strong', { text: t('log_move') }), h('span', { text: `${a.location_from_name || t('noLocation')} → ${a.location_to_name || t('noLocation')}` })];
     case 'harvest': return [h('strong', { text: t('log_harvest', a.flush) }),
       a.weight_g ? h('span', { class: 'pill', text: `${fmtNum(a.weight_g, 1)} g ${t('fresh')}` }) : null,
       a.dry_g ? h('span', { class: 'pill', text: `${fmtNum(a.dry_g, 1)} g ${t('dry')}` }) : null];
-    case 'child': return [h('strong', { text: t('log_child') }), codeLink(a.related_code)];
+    case 'child': return [h('strong', { text: t('log_child') }), codeLink(a.related_code), amt(a.related_amount, a.related_unit)];
     case 'edit': return [h('strong', { text: t('log_edit') }), h('span', { class: 'muted', text: String(a.text || '').split(',').map((k) => t('fld_' + k)).join(', ') })];
     case 'photo': return [h('strong', { text: t('log_photo') })];
     case 'trash': return [h('strong', { class: 'danger', text: t('log_trash') })];
@@ -170,7 +214,9 @@ route('/c/:code', async ({ code }) => {
     act('note', t('actNote'), () => after(noteSheet(it))),
     act('status', t('actStatus'), () => after(statusSheet(it))),
     act('move', t('actMove'), () => after(moveSheet(it))),
-    act('child', t('actChild'), () => go(`/new?parent=${enc(it.code)}`)),
+    ['planned', 'empty'].includes(it.status)
+      ? act('inoc', t('actInoculate'), () => after(inoculateSheet(it)))
+      : act('child', t('actChild'), () => go(`/new?parent=${enc(it.code)}`)),
     act('harvest', t('actHarvest'), () => after(harvestSheet(it, d.next_flush))),
     act('label', t('actLabel'), () => go(`/labels?codes=${enc(it.code)}`)),
     act('edit', t('actEdit'), () => go(`/c/${enc(it.code)}/edit`)));
@@ -184,7 +230,7 @@ route('/c/:code', async ({ code }) => {
   const header = h('div', { class: 'i-head card' },
     h('div', { class: 'i-top' },
       h('span', { class: 'i-ico' }, typeIcon(it.type_icon, 34)),
-      h('div', { class: 'i-title' }, h('h1', { class: 'i-code', text: it.code }), h('div', { class: 'i-facts' }, ...facts)),
+      h('div', { class: 'i-title' }, h('h1', { class: 'i-code', text: shownCode(it.code) }), h('div', { class: 'i-facts' }, ...facts)),
       h('button', { type: 'button', class: 'st-btn', onclick: () => after(statusSheet(it)), 'aria-label': t('changeStatus') }, statusChip(it.status))),
     h('dl', { class: 'i-dl' },
       h('dt', { text: t('startedOn') }), h('dd', { text: `${fmtDate(it.started_on)} · ${t('dayN', d.age_days)}` }),
@@ -192,15 +238,26 @@ route('/c/:code', async ({ code }) => {
       d.estimate ? h('dt', { text: t('estimate') }) : null, d.estimate ? h('dd', { text: `~${fmtDate(d.estimate)} (${it.colonize_days} ${t('daysShort')})` }) : null,
       it.colonized_on ? h('dt', { text: t('colonizedOn') }) : null, it.colonized_on ? h('dd', { text: fmtDate(it.colonized_on) }) : null,
       it.finished_on ? h('dt', { text: t('finishedOn') }) : null, it.finished_on ? h('dd', { text: fmtDate(it.finished_on) + (it.contam ? ` · ${it.contam === 'UNKNOWN' ? '?' : it.contam} (${t('cc_' + it.contam)})` : '') }) : null,
-      it.parent_code ? h('dt', { text: t('parent') }) : null, it.parent_code ? h('dd', {}, link(`/c/${enc(it.parent_code)}`, { class: 'chip-link', text: `←${it.parent_code}` })) : null,
+      it.parent_code ? h('dt', { text: t('parent') }) : null,
+      it.parent_code ? h('dd', { class: 'chip-links' }, link(`/c/${enc(it.parent_code)}`, { class: 'chip-link', text: `←${shownCode(it.parent_code)}` }),
+        it.source_amount ? h('span', { class: 'muted', text: fmtAmount(it.source_amount, it.source_unit) }) : null) : null,
       d.children.length ? h('dt', { text: t('children') }) : null,
-      d.children.length ? h('dd', { class: 'chip-links' }, ...d.children.map((c) => link(`/c/${enc(c.code)}`, { class: `chip-link ${isFinished(c.status) || c.deleted_at ? 'gone' : ''}` }, symEl(c.status), c.code))) : null),
+      d.children.length ? h('dd', { class: 'chip-links' }, ...d.children.map((c) => link(`/c/${enc(c.code)}`, { class: `chip-link ${isFinished(c.status) || c.deleted_at ? 'gone' : ''}` }, symEl(c.status), shownCode(c.code)))) : null,
+      d.taken.length ? h('dt', { text: t('takenFrom') }) : null,
+      d.taken.length ? h('dd', { text: d.taken.map((x) => `${fmtAmount(x.total, x.unit)} (${x.n}×)`).join(' · ') }) : null),
     tagList(it.tags).length ? h('div', { class: 'tags' }, ...tagList(it.tags).map((x) => link(`/?tag=${enc(x)}&show=all`, { class: 'tag', text: x }))) : null);
 
   const root = h('div', { class: 'view' },
     head('', { backTo: '/', backLabel: t('navShelf') }),
-    it.deleted_at ? h('div', { class: 'banner banner-bad' }, h('span', { text: t('inTrash') }),
-      h('button', { type: 'button', class: 'btn btn-ghost', onclick: async () => { try { await post(`/api/items/${enc(it.code)}/restore`); await loadBoot(); refresh(); } catch (e) { fail(e); } } }, icon('restore', 18), t('restore'))) : null,
+    it.deleted_at ? h('div', { class: 'banner banner-bad' }, h('span', { text: isReleased(it.code) ? `${t('inTrash')} ${t('codeReleased', shownCode(it.code))}` : t('inTrash') }),
+      h('button', { type: 'button', class: 'btn btn-ghost', onclick: async () => {
+        try {
+          const r = await post(`/api/items/${enc(it.code)}/restore`);
+          await loadBoot();
+          toast(r.code !== shownCode(it.code) ? t('restoredAs', r.code) : t('restored', r.code));
+          go(`/c/${enc(r.code)}`, { replace: true });
+        } catch (e) { fail(e); }
+      } }, icon('restore', 18), t('restore'))) : null,
     header,
     it.deleted_at ? null : actions,
     it.description ? h('div', { class: 'card desc', text: it.description }) : null);
@@ -247,6 +304,7 @@ route('/c/:code/edit', async ({ code }) => {
   const strainSel = select(B.strains.map((x) => ({ value: x.id, label: `${x.abbr} · ${x.name}` })), { value: it.strain_id || '', empty: t('noStrainOpt') });
   const parentIn = input({ type: 'text', value: it.parent_code || '', maxlength: 12, autocapitalize: 'characters', class: 'inp code-inp' });
   const genIn = input({ type: 'number', inputmode: 'numeric', min: 0, max: 99, value: it.generation ?? '' });
+  const amount = amountInput({ amount: it.source_amount, unit: it.source_unit });
   const recipeSel = select(B.recipes.map((r) => ({ value: r.id, label: r.name })), { value: it.recipe_id || '', empty: t('noRecipe') });
   const started = input({ type: 'date', value: it.started_on });
   const colonized = input({ type: 'date', value: it.colonized_on || '' });
@@ -259,7 +317,7 @@ route('/c/:code/edit', async ({ code }) => {
     try {
       const r = await patch(`/api/items/${enc(it.code)}`, {
         type_id: Number(typeSel.value), strain_id: strainSel.value || null, parent: parentIn.value.trim() || null,
-        generation: genIn.value === '' ? null : Number(genIn.value), recipe_id: recipeSel.value || null,
+        generation: genIn.value === '' ? null : Number(genIn.value), recipe_id: recipeSel.value || null, ...amount.get(),
         started_on: started.value, colonized_on: colonized.value || null, finished_on: isFinished(it.status) ? finished.value || null : it.finished_on,
         tags: tagsIn.value, description: desc.value,
       });
@@ -279,6 +337,7 @@ route('/c/:code/edit', async ({ code }) => {
       field(t('type'), typeSel),
       field(t('strain'), strainSel),
       h('div', { class: 'grid-2' }, field(t('parent'), parentIn), field(t('generation'), genIn)),
+      h('div', { class: 'field' }, h('span', { text: t('sourceAmount') }), amount.el),
       field(t('recipe'), recipeSel),
       h('div', { class: 'grid-2' }, field(t('startedOn'), started), field(t('colonizedOn'), colonized)),
       isFinished(it.status) ? field(t('finishedOn'), finished) : null,

@@ -4,7 +4,7 @@
    Photos: cache first (a photo never changes; its uid is new for every upload).
    Writes are never queued here (Phase 2) - an offline save fails loudly instead. */
 
-const SHELL = 'spora-shell-v2';
+const SHELL = 'spora-shell-v3';
 const API = 'spora-api';
 const PHOTOS = 'spora-photos-v1';
 const SHELL_FILES = ['/', '/style.css', '/js/app.js', '/js/i18n.js', '/js/ui.js', '/js/shelf.js', '/js/item.js', '/js/catalog.js',

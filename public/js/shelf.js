@@ -3,7 +3,7 @@
 import {
   h, icon, typeIcon, link, api, post, route, go, S, store, toast, fail, buzz, chips, field, input, textarea, select, toggle,
   head, fab, searchBox, emptyState, symEl, statusChip, itemTypeName, typeName, typeById, isFinished,
-  tagList, relDays, daysSince, fmtDate, t, enc, loadBoot,
+  tagList, relDays, daysSince, fmtDate, t, enc, loadBoot, shownCode, codeList, amountInput,
 } from './ui.js';
 
 /* ================================================================ shelf rows */
@@ -18,7 +18,7 @@ export function itemRow(it, { showDays = true } = {}) {
       h('span', { class: 'irow-top' },
         h('strong', { class: 'irow-code', text: it.code }),
         strain ? h('span', { class: 'irow-strain', text: strain }) : null,
-        it.parent_code ? h('span', { class: 'irow-parent', text: `←${it.parent_code}` }) : null),
+        it.parent_code ? h('span', { class: 'irow-parent', text: `←${shownCode(it.parent_code)}` }) : null),
       h('span', { class: 'irow-sub', text: [it.strain_name || itemTypeName(it), it.location_name].filter(Boolean).join(' · ') }),
       showDays ? h('span', { class: 'irow-meta', text: [isFinished(it.status) ? fmtDate(it.finished_on) : t('dayN', age), t('lastLog', relDays(since))].join(' · ') }) : null),
     statusChip(it.status));
@@ -173,15 +173,16 @@ route('/new', async (p, qs) => {
   const tagsIn = input({ type: 'text', maxlength: 300, list: 'dl-tags', placeholder: 'R05, ST' });
   const descIn = textarea({ rows: 3 });
   const parentUsed = toggle(t('parentUsed'), false);
+  const amount = amountInput();
+  const amountHint = h('small', { class: 'hint' });
 
   function refreshCode() {
     const ty = typeById(typeId);
-    const next = ty ? ty.next_code : '';
-    const num = Number((next.match(/\d+$/) || ['1'])[0]);
-    const pre = ty ? ty.prefix : '';
+    const next = ty ? ty.next_codes.slice(0, count) : [];
     codeIn.hidden = count !== 1;
-    if (count === 1) { codeIn.value = codeIn.dataset.touched ? codeIn.value : next; codePrev.textContent = ''; } else codePrev.textContent = `${next}–${pre}${num + count - 1}`;
+    if (count === 1) { codeIn.value = codeIn.dataset.touched ? codeIn.value : next[0] || ''; codePrev.textContent = ''; } else codePrev.textContent = codeList(next);
     cntVal.textContent = String(count);
+    amountHint.textContent = count > 1 ? t('perItem') : t('sourceAmountHint');
   }
   codeIn.addEventListener('input', () => { codeIn.dataset.touched = '1'; });
   function refreshRecipes() {
@@ -196,6 +197,7 @@ route('/new', async (p, qs) => {
     const c = parentIn.value.trim().toUpperCase();
     parentIn.value = c;
     parentUsedWrap.hidden = !c;
+    sourceWrap.hidden = !c;
     if (!c) return;
     try {
       const pr = (await api(`/api/items/${enc(c)}`)).item;
@@ -206,6 +208,7 @@ route('/new', async (p, qs) => {
     } catch (e) { fail(e); }
   });
   const parentUsedWrap = h('div', { hidden: !parent }, parentUsed.el);
+  const sourceWrap = h('div', { class: 'field', hidden: !parent }, h('span', { text: t('sourceAmount') }), amount.el, amountHint);
 
   const stepper = h('div', { class: 'stepper' },
     h('button', { type: 'button', class: 'step-btn', 'aria-label': '−', text: '−', onclick: () => { count = Math.max(1, count - 1); refreshCode(); buzz(6); } }),
@@ -221,12 +224,12 @@ route('/new', async (p, qs) => {
         generation: genIn.value === '' ? null : Number(genIn.value), count, code: count === 1 ? codeIn.value.trim() : null,
         status: stChips.get(), location_id: locSel.value || null, started_on: dateIn.value, recipe_id: recipeSel.value || null,
         recipe_times: recipeSel.value ? Number(String(timesIn.value).replace(',', '.')) || 0 : 0,
-        tags: tagsIn.value, description: descIn.value, parent_used: parentUsed.input.checked,
+        tags: tagsIn.value, description: descIn.value, parent_used: parentUsed.input.checked, ...amount.get(),
       };
       const r = await post('/api/items', body);
       await loadBoot();
       buzz(20);
-      toast(t('made', r.codes.length > 1 ? `${r.codes[0]}–${r.codes[r.codes.length - 1]}` : r.codes[0]), {
+      toast(t('made', codeList(r.codes)), {
         action: t('printLabelsBtn'), onAction: () => go(`/labels?codes=${enc(r.codes.join(','))}`),
       });
       go(r.codes.length === 1 ? `/c/${enc(r.codes[0])}` : '/', { replace: true });
@@ -234,6 +237,7 @@ route('/new', async (p, qs) => {
   } },
   field(t('type'), typeChips.el),
   h('div', { class: 'grid-2' }, field(t('parent'), parentIn, t('parentHint')), field(t('generation'), genIn)),
+  sourceWrap,
   parentUsedWrap,
   field(t('strain'), strainSel),
   h('div', { class: 'grid-2' },

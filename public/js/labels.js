@@ -17,7 +17,7 @@ export function fmtLabelDate(s) {
 // line 1: G4 · PO · P3 · ←G2     line 2: 20.12.2026. · Zrno (❄ when stored)
 export function labelLines(it) {
   const l1 = [it.code, it.strain_abbr, it.generation !== null && it.generation !== undefined && it.strain_abbr ? `P${it.generation}` : null,
-    it.parent_code ? `←${it.parent_code}` : null].filter(Boolean).join(' · ');
+    it.parent_code ? `←${it.parent_code.replace(/~\d+$/, '')}` : null].filter(Boolean).join(' · ');
   const l2 = [fmtLabelDate(it.started_on), it.type_name_hr, it.status === 'stored' ? '❄' : null].filter(Boolean).join(' · ');
   return [l1, l2];
 }
