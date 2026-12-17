@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="hr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#f7f5f2" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#15110d" media="(prefers-color-scheme: dark)">
+<title>Spora</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="/icon-192.png" sizes="192x192" type="image/png">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+
+<header class="topbar">
+  <a class="brand" href="/" data-link>
+    <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M2.5 12C2.5 6.9 6.8 3.2 12 3.2s9.5 3.7 9.5 8.8z" fill="currentColor"/><circle cx="8.2" cy="8.4" r="1.2" fill="var(--bg)"/><circle cx="13.6" cy="6.6" r="1" fill="var(--bg)"/><circle cx="16.4" cy="9.6" r="1.1" fill="var(--bg)"/><path d="M9.6 12v6.4a2.4 2.4 0 0 0 4.8 0V12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+    Spora
+  </a>
+  <span id="offline" class="offline-badge" hidden data-i18n="offline">bez mreže</span>
+  <div class="topbar-controls">
+    <span class="unit-toggle" role="group" aria-label="Theme">
+      <button type="button" id="theme-light" title="Light" aria-label="Light"><svg viewBox="0 0 24 24" width="13" height="13" aria-hidden="true"><circle cx="12" cy="12" r="4.5" fill="currentColor"/><g stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="12" y1="2" x2="12" y2="4.5"/><line x1="12" y1="19.5" x2="12" y2="22"/><line x1="2" y1="12" x2="4.5" y2="12"/><line x1="19.5" y1="12" x2="22" y2="12"/><line x1="4.9" y1="4.9" x2="6.7" y2="6.7"/><line x1="17.3" y1="17.3" x2="19.1" y2="19.1"/><line x1="4.9" y1="19.1" x2="6.7" y2="17.3"/><line x1="17.3" y1="6.7" x2="19.1" y2="4.9"/></g></svg></button><button type="button" id="theme-dark" title="Dark" aria-label="Dark"><svg viewBox="0 0 24 24" width="13" height="13" aria-hidden="true"><path fill="currentColor" d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg></button>
+    </span>
+    <span class="unit-toggle" role="group" aria-label="Language">
+      <button type="button" id="lang-hr">HR</button><button type="button" id="lang-en">EN</button>
+    </span>
+  </div>
+</header>
+
+<main id="view-loading" class="loading">
+  <div class="spinner" aria-hidden="true"></div>
+</main>
+
+<main id="view-login" hidden>
+  <form id="login-form" class="card login-card" autocomplete="on" novalidate>
+    <div class="login-mark" aria-hidden="true">
+      <svg viewBox="0 0 24 24" width="30" height="30"><path d="M2.5 12C2.5 6.9 6.8 3.2 12 3.2s9.5 3.7 9.5 8.8z" fill="currentColor"/><path d="M9.6 12v6.4a2.4 2.4 0 0 0 4.8 0V12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+    </div>
+    <h1 data-i18n="loginTitle">Prijava</h1>
+    <p class="login-lede" data-i18n="loginLede">Dnevnik uzgoja gljiva.</p>
+    <input class="visually-hidden" name="username" autocomplete="username" value="spora" tabindex="-1" aria-hidden="true" readonly>
+    <label class="field">
+      <span data-i18n="lblPass">Lozinka</span>
+      <input id="f-pass" class="inp" name="password" type="password" autocomplete="current-password" maxlength="200" required>
+    </label>
+    <p id="login-error" class="form-error" hidden></p>
+    <button id="btn-login" type="submit" class="btn btn-primary btn-lg btn-block" data-i18n="btnLogin">Prijavi se</button>
+    <p class="login-help" data-i18n="loginHelp">Lozinka se postavlja na serveru: node admin.js passwd</p>
+  </form>
+</main>
+
+<main id="app" class="app" hidden></main>
+
+<nav id="bnav" class="bnav" hidden>
+  <a href="/" data-link data-nav="today"><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path d="M4 6h16v14H4zM4 10h16M8 3.5V7M16 3.5V7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span data-i18n="navToday">Danas</span></a>
+  <a href="/cultures" data-link data-nav="cultures"><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span data-i18n="navCultures">Kulture</span></a>
+  <a href="/scan" data-link data-nav="scan" class="bnav-scan"><svg viewBox="0 0 24 24" width="28" height="28" aria-hidden="true"><path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3M7 12h10" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg><span data-i18n="navScan">Skeniraj</span></a>
+  <a href="/labels" data-link data-nav="labels"><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path d="M3 7.5 7.5 3H20a1 1 0 0 1 1 1v12.5L16.5 21H4a1 1 0 0 1-1-1zM8 9h8M8 13h5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span data-i18n="navLabels">Naljepnice</span></a>
+  <a href="/more" data-link data-nav="more"><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path d="M5 12h.01M12 12h.01M19 12h.01" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg><span data-i18n="navMore">Više</span></a>
+</nav>
+
+<div id="toast" class="toast" role="status" hidden></div>
+<div id="print-root" aria-hidden="true"></div>
+
+<script type="module" src="/js/app.js"></script>
+</body>
+</html>

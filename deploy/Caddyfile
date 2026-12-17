@@ -1,0 +1,28 @@
+# Caddy config for Spora on the Contabo VPS (178.238.233.181).
+# DNS: the wildcard *.appnest.online (at Namecheap) already resolves spora.appnest.online,
+# so no per-subdomain record is needed - Caddy fetches and renews the HTTPS cert automatically.
+#
+# Append this block to /etc/caddy/Caddyfile, then:
+#   sudo -u caddy caddy validate --config /etc/caddy/Caddyfile && sudo systemctl reload caddy
+# (validate AS THE caddy USER: run as root it creates /var/log/caddy/spora.log owned by
+#  root, and the reload then fails with "permission denied" on that log file)
+
+spora.appnest.online {
+    reverse_proxy 127.0.0.1:3010
+    # photos are already JPEG; gzip only helps the JSON and the app shell
+    encode gzip
+
+    # Logged like the siblings: own file, JSON, rotated at 10 MB, keep 10,
+    # drop after 720h (30 days). Spora has no tokens in URLs, and Caddy
+    # redacts the Cookie / Set-Cookie headers in access logs by default
+    # (do NOT enable the global log_credentials option).
+    log {
+        output file /var/log/caddy/spora.log {
+            mode 0640
+            roll_size 10MB
+            roll_keep 10
+            roll_keep_for 720h
+        }
+        format json
+    }
+}

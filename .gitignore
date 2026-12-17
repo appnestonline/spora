@@ -1,0 +1,8 @@
+data/
+data-dev/
+backups/
+spora.env
+node_modules/
+*.log
+.DS_Store
+.claude/

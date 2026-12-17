@@ -1,0 +1,31 @@
+[Unit]
+Description=Spora mushroom lab notebook
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=deploy
+WorkingDirectory=/home/deploy/apps/spora
+Environment=PORT=3010
+Environment=HOST=127.0.0.1
+Environment=TRUST_PROXY=1
+# "today", label dates and the daily round follow the lab's clock, not the VPS's UTC
+Environment=TZ=Europe/Zagreb
+# optional overrides (the leading "-" = don't fail if the file is missing)
+EnvironmentFile=-/home/deploy/apps/spora/spora.env
+ExecStart=/usr/bin/node /home/deploy/apps/spora/server.js
+Restart=on-failure
+RestartSec=5
+
+# Sandboxing - the process only needs to write its own data folder.
+# ReadWritePaths is REQUIRED with ProtectSystem=strict, or the service fails
+# on its first disk write (the #1 "won't start" gotcha).
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/home/deploy/apps/spora/data
+PrivateTmp=true
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

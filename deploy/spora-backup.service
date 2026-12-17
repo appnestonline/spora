@@ -1,0 +1,16 @@
+[Unit]
+Description=Spora nightly backup (database + photos into one zip)
+
+[Service]
+Type=oneshot
+User=deploy
+WorkingDirectory=/home/deploy/apps/spora
+Environment=TZ=Europe/Zagreb
+EnvironmentFile=-/home/deploy/apps/spora/spora.env
+# consistent snapshot while the app keeps running; keeps the newest 30 zips
+ExecStart=/usr/bin/node /home/deploy/apps/spora/admin.js backup /home/deploy/apps/spora/backups --keep=30
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/home/deploy/apps/spora/data /home/deploy/apps/spora/backups
+PrivateTmp=true
+UMask=0077
